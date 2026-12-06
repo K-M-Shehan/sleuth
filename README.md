@@ -1,36 +1,54 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Digital Archaeologist
 
-## Getting Started
+A web-based repository investigation tool. The current foundation includes
+validated, UI-independent analysis contracts and secure ZIP ingestion that
+builds normalized repository snapshots. Analysis modules and the dashboard are
+not implemented yet.
 
-First, run the development server:
+## Development
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run lint
+npm run typecheck
+npm test
+npm run test:e2e
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The Playwright suite uses Chromium. Install its browser once with
+`npx playwright install chromium` if it is not already available.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Analysis and ingestion contracts
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`src/lib/analysis/schema.ts` owns the Zod schemas and inferred TypeScript types.
+`RepositorySnapshot` is the bounded, normalized input expected by future
+analysis modules. Each module returns one `ModuleContribution` containing only
+its own findings, evidence, and diagnostics. `AnalysisResult` stores those
+contributions under `modules`; it does not duplicate them in aggregate arrays.
+The first dependency graph is scoped to accurate JavaScript/TypeScript import
+analysis; Git history is optional and may be reported as skipped when absent.
 
-## Learn More
+Finding IDs use `finding:<module>:<stable-token>` and evidence IDs use
+`evidence:<module>:<stable-token>`. The schemas validate ownership and require
+every finding to reference evidence from the same module. Facts and hypotheses
+are separate variants; hypotheses require a confidence value.
 
-To learn more about Next.js, take a look at the following resources:
+`src/lib/archive/inspect-zip.ts` exports `ingestZip`, which accepts an
+`AsyncIterable<Uint8Array>` and returns a validated `RepositorySnapshot`.
+Archive entries are streamed from a private temporary file; the archive is
+never extracted, and uploaded content is never executed. The processor is
+independent of Next.js and React.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+If every entry belongs to one top-level directory, that directory becomes the
+repository root and is removed from snapshot paths. Otherwise, paths remain
+relative to the archive root and the archive filename supplies the root name.
+An archive containing `.git/` reports Git metadata as available, but this
+stage does not inspect Git history. Files under `.git/` are excluded from the
+ordinary file inventory.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`src/lib/analysis/limits.ts` defines the enforced ceilings: 25 MiB compressed
+archive, 10,000 ZIP entries, 20,000 snapshot directories, 100 MiB expanded
+content, 1 MiB per file, 50 MiB total text, 32 path components, and separate
+15-second archive, 25-second snapshot-scan, and 45-second overall deadlines.
+Oversized or unreadable file content remains represented in the inventory
+where possible, with a diagnostic and partial-scan status.
