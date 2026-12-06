@@ -42,6 +42,24 @@ semantically analyzed. Git history is always skipped: `.git` contents are not
 retained in `RepositorySnapshot`, and commits, contributors, or file activity
 are never inferred from timestamps.
 
+Maven dependency manifests are scanned in one bounded pass rather than with a
+backtracking extraction expression. Only complete dependency elements are
+reported; malformed or incomplete XML receives a diagnostic, and dependency
+details remain subject to the repository-wide cap. TODO findings are capped at
+the configured per-module limit while scanning; when additional markers are
+omitted, the TODO module is marked partial with a diagnostic.
+
+JavaScript and TypeScript TODO comments use the TypeScript scanner. Other
+comment formats use quote-aware lexical heuristics, not complete language
+parsers. Common quoted strings, escaped quotes, Python-style triple strings,
+SQL multiline strings, and YAML block scalars are handled, but language-specific
+raw strings, heredocs, and unusual syntax may still be missed or misclassified.
+Import analysis records literal dynamic imports only; nonliteral dynamic
+imports are omitted and diagnosed. Bare package imports and bundler-specific
+aliases are not resolved to files. Dependency cycles are candidates in the
+statically resolved graph, not proof of a runtime cycle or an architectural
+defect.
+
 `src/lib/archive/inspect-zip.ts` exports `ingestZip`, which accepts an
 `AsyncIterable<Uint8Array>` and returns a validated `RepositorySnapshot`.
 Archive entries are streamed from a private temporary file; the archive is

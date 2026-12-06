@@ -713,46 +713,193 @@ export const analysisResultSchema = z
       }
     }
 
-    for (const [index, node] of result.report.dependencyGraph.nodes.entries()) {
-      if (result.report.architecture.degrees[index]?.path !== node.path) {
+    const graphNodes = result.report.dependencyGraph.nodes;
+    const graphEdges = result.report.dependencyGraph.edges;
+    const graphNodePaths = new Set<string>();
+    const degreeCounts = new Map<
+      string,
+      { inDegree: number; outDegree: number }
+    >();
+    for (const [index, node] of graphNodes.entries()) {
+      if (graphNodePaths.has(node.path)) {
         context.addIssue({
           code: "custom",
-          message: "Architecture degrees must align with graph nodes",
-          path: ["report", "architecture", "degrees", index, "path"],
+          message: `Dependency graph contains a duplicate node: ${node.path}`,
+          path: ["report", "dependencyGraph", "nodes", index, "path"],
         });
       }
+      graphNodePaths.add(node.path);
+      degreeCounts.set(node.path, { inDegree: 0, outDegree: 0 });
     }
+    const importEvidenceById = new Map(
+      (result.modules.imports?.evidence ?? []).map((evidence) => [
+        evidence.id,
+        evidence,
+      ]),
+    );
+    const edgeIdentities = new Set<string>();
+    let resolvedEdgeCount = 0;
+    let unresolvedEdgeCount = 0;
+    for (const [index, edge] of graphEdges.entries()) {
+      const identity = JSON.stringify([
+        edge.fromPath,
+        edge.toPath ?? null,
+        edge.moduleSpecifier,
+        edge.relationship,
+        edge.resolution,
+      ]);
+      if (edgeIdentities.has(identity)) {
+        context.addIssue({
+          code: "custom",
+          message: "Dependency graph contains a duplicate edge",
+          path: ["report", "dependencyGraph", "edges", index],
+        });
+      }
+      edgeIdentities.add(identity);
+
+      if (edge.resolution === "resolved") {
+        resolvedEdgeCount += 1;
+        const outgoing = degreeCounts.get(edge.fromPath);
+        const incoming =
+          edge.toPath === undefined ? undefined : degreeCounts.get(edge.toPath);
+        if (outgoing !== undefined) outgoing.outDegree += 1;
+        if (incoming !== undefined) incoming.inDegree += 1;
+      } else if (edge.resolution === "unresolved") {
+        unresolvedEdgeCount += 1;
+      }
+    }
+
     if (
-      result.report.architecture.moduleCount !==
-        result.report.dependencyGraph.nodes.length ||
-      result.report.architecture.degrees.length !==
-        result.report.dependencyGraph.nodes.length ||
+      result.report.architecture.moduleCount !== graphNodes.length ||
+      result.report.architecture.degrees.length !== graphNodes.length ||
       result.report.architecture.resolvedInternalEdgeCount !==
-        result.report.dependencyGraph.edges.filter(
-          (edge) => edge.resolution === "resolved",
-        ).length ||
-      result.report.architecture.unresolvedEdgeCount !==
-        result.report.dependencyGraph.edges.filter(
-          (edge) => edge.resolution === "unresolved",
-        ).length
+        resolvedEdgeCount ||
+      result.report.architecture.unresolvedEdgeCount !== unresolvedEdgeCount
     ) {
       context.addIssue({
         code: "custom",
-        message: "Architecture module counts must match graph nodes",
+        message: "Architecture counts must match dependency graph data",
         path: ["report", "architecture"],
       });
     }
 
-    const graphNodePaths = new Set(
-      result.report.dependencyGraph.nodes.map((node) => node.path),
+    for (const [index, node] of graphNodes.entries()) {
+      const actual = result.report.architecture.degrees[index];
+      const expected = degreeCounts.get(node.path);
+      if (
+        actual === undefined ||
+        actual.path !== node.path ||
+        actual.inDegree !== expected?.inDegree ||
+        actual.outDegree !== expected?.outDegree
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "Architecture degrees must match dependency graph edges",
+          path: ["report", "architecture", "degrees", index],
+        });
+      }
+    }
+
+    const comparePath = (left: string, right: string) =>
+      left < right ? -1 : left > right ? 1 : 0;
+    const expectedHighlyConnected = [...degreeCounts.entries()]
+      .filter(([, degree]) => degree.inDegree + degree.outDegree > 0)
+      .sort(
+        ([leftPath, left], [rightPath, right]) =>
+          right.inDegree + right.outDegree - left.inDegree - left.outDegree ||
+          comparePath(leftPath, rightPath),
+      )
+      .slice(0, 10)
+      .map(([path]) => path);
+    if (
+      JSON.stringify(result.report.architecture.highlyConnectedModules) !==
+      JSON.stringify(expectedHighlyConnected)
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Highly connected modules must match graph degree metrics",
+        path: ["report", "architecture", "highlyConnectedModules"],
+      });
+    }
+
+    const expectedHotspots = [...degreeCounts.entries()]
+      .filter(([, degree]) => degree.inDegree >= 3)
+      .sort(
+        ([leftPath, left], [rightPath, right]) =>
+          right.inDegree - left.inDegree || comparePath(leftPath, rightPath),
+      )
+      .slice(0, 50)
+      .map(([path, degree]) => ({ path, inDegree: degree.inDegree }));
+    const actualHotspots = result.report.architecture.potentialHotspots.map(
+      ({ path, inDegree }) => ({ path, inDegree }),
     );
-    for (const [index, edge] of result.report.dependencyGraph.edges.entries()) {
+    if (JSON.stringify(actualHotspots) !== JSON.stringify(expectedHotspots)) {
+      context.addIssue({
+        code: "custom",
+        message: "Potential hotspots must match graph in-degree metrics",
+        path: ["report", "architecture", "potentialHotspots"],
+      });
+    }
+
+    const cycleIdentities = new Set<string>();
+    for (const [
+      cycleIndex,
+      cycle,
+    ] of result.report.architecture.circularDependencies.entries()) {
+      const uniqueCycle = [...new Set(cycle)];
+      const identity = JSON.stringify([...uniqueCycle].sort(comparePath));
+      if (
+        uniqueCycle.length !== cycle.length ||
+        uniqueCycle.some((path) => !graphNodePaths.has(path)) ||
+        cycleIdentities.has(identity)
+      ) {
+        context.addIssue({
+          code: "custom",
+          message:
+            "Circular dependency candidates must contain unique graph nodes and unique cycles",
+          path: ["report", "architecture", "circularDependencies", cycleIndex],
+        });
+      }
+      cycleIdentities.add(identity);
+      if (
+        cycle.length === 1 &&
+        !graphEdges.some(
+          (edge) =>
+            edge.resolution === "resolved" &&
+            edge.fromPath === cycle[0] &&
+            edge.toPath === cycle[0],
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "A single-node cycle must have a resolved self-import edge",
+          path: ["report", "architecture", "circularDependencies", cycleIndex],
+        });
+      }
+    }
+
+    for (const [index, edge] of graphEdges.entries()) {
       if (!evidenceIdsByModule.get("imports")?.has(edge.evidenceId)) {
         context.addIssue({
           code: "custom",
           message: `Graph edge must reference import-module evidence: ${edge.evidenceId}`,
           path: ["report", "dependencyGraph", "edges", index, "evidenceId"],
         });
+      } else {
+        const evidence = importEvidenceById.get(edge.evidenceId);
+        if (
+          evidence?.source !== "file" ||
+          evidence.path !== edge.fromPath ||
+          evidence.lineStart !== edge.line ||
+          evidence.lineEnd !== edge.line
+        ) {
+          context.addIssue({
+            code: "custom",
+            message:
+              "Graph edge evidence must identify the edge source path and line",
+            path: ["report", "dependencyGraph", "edges", index, "evidenceId"],
+          });
+        }
       }
       if (
         !graphNodePaths.has(edge.fromPath) ||

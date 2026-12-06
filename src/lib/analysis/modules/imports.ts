@@ -110,10 +110,15 @@ function collectImports(
   sourceFile: ts.SourceFile,
   assertWithinDeadline: () => void,
   maximumOccurrences: number,
-): { occurrences: ImportOccurrence[]; truncated: boolean } {
+): {
+  occurrences: ImportOccurrence[];
+  truncated: boolean;
+  hasNonliteralDynamicImport: boolean;
+} {
   const occurrences: ImportOccurrence[] = [];
   const lineExcerptCache = new Map<number, string>();
   let truncated = false;
+  let hasNonliteralDynamicImport = false;
   let visitedNodes = 0;
   const add = (
     specifier: string | undefined,
@@ -157,7 +162,12 @@ function collectImports(
       add(moduleString(node.moduleSpecifier), "re-export", node);
     } else if (ts.isCallExpression(node)) {
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        add(moduleString(node.arguments[0]), "dynamic-import", node);
+        const specifier = moduleString(node.arguments[0]);
+        if (specifier === undefined) {
+          hasNonliteralDynamicImport = true;
+        } else {
+          add(specifier, "dynamic-import", node);
+        }
       } else if (
         ts.isIdentifier(node.expression) &&
         node.expression.text === "require"
@@ -174,7 +184,7 @@ function collectImports(
   };
 
   visit(sourceFile);
-  return { occurrences, truncated };
+  return { occurrences, truncated, hasNonliteralDynamicImport };
 }
 
 function sourceCandidates(base: string): string[] {
@@ -298,6 +308,7 @@ export const importsModule: AnalysisModule<ImportsData> = {
       sourceFiles.length > selectedFiles.length ||
       context.snapshot.scan.truncated;
     let sourceBytes = 0;
+    let hasNonliteralDynamicImports = false;
     const nodes: GraphData["nodes"] = selectedFiles.map((file) => ({
       path: file.path,
       language:
@@ -389,6 +400,7 @@ export const importsModule: AnalysisModule<ImportsData> = {
         MAX_IMPORT_EVIDENCE - occurrences.length,
       );
       occurrences.push(...collected.occurrences);
+      hasNonliteralDynamicImports ||= collected.hasNonliteralDynamicImport;
       if (collected.truncated) {
         truncated = true;
         diagnostics.push(
@@ -481,6 +493,15 @@ export const importsModule: AnalysisModule<ImportsData> = {
           "imports",
           "import-edge-limit",
           "Import edges were capped to keep graph and evidence output within configured limits.",
+        ),
+      );
+    }
+    if (hasNonliteralDynamicImports) {
+      diagnostics.push(
+        moduleDiagnostic(
+          "imports",
+          "nonliteral-dynamic-import",
+          "Dynamic imports with nonliteral expressions cannot be statically resolved and are omitted from the dependency graph.",
         ),
       );
     }

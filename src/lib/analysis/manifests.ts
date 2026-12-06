@@ -404,44 +404,226 @@ function parsePom(
   path: NormalizedRepositoryPath,
   text: string,
   maximum: number,
+  assertWithinDeadline: () => void,
 ): ManifestParseResult {
   const dependencies: ParsedDependency[] = [];
-  const expression = /<dependency\b[^>]*>([\s\S]*?)<\/dependency>/gi;
-  let match: RegExpExecArray | null;
   let truncated = false;
-  let scanned = 0;
+  let malformed = false;
+  let sawProject = false;
+  const tagStack: string[] = [];
   let line = 1;
-  while ((match = expression.exec(text)) !== null) {
-    if (dependencies.length >= maximum) {
-      truncated = true;
-      break;
+  let index = 0;
+  let dependency:
+    | {
+        line: number;
+        group?: string;
+        artifact?: string;
+        version?: string;
+        field?: "groupid" | "artifactid" | "version";
+        fieldStart?: number;
+        nestedDependencies: number;
+        invalid: boolean;
+      }
+    | undefined;
+
+  const advance = () => {
+    if (text[index] === "\r") {
+      if (text[index + 1] === "\n") index += 1;
+      line += 1;
+    } else if (text[index] === "\n") {
+      line += 1;
     }
-    const body = match[1] ?? "";
-    const group = body.match(/<groupId>\s*([^<]+)\s*<\/groupId>/i)?.[1]?.trim();
-    const artifact = body
-      .match(/<artifactId>\s*([^<]+)\s*<\/artifactId>/i)?.[1]
-      ?.trim();
-    if (artifact === undefined) {
+    index += 1;
+  };
+
+  const skipThrough = (terminator: string): boolean => {
+    while (index < text.length) {
+      if (index % 1024 === 0) assertWithinDeadline();
+      if (text.startsWith(terminator, index)) {
+        for (let count = 0; count < terminator.length; count += 1) advance();
+        return true;
+      }
+      advance();
+    }
+    return false;
+  };
+
+  while (index < text.length) {
+    if (index % 1024 === 0) assertWithinDeadline();
+    if (text[index] !== "<") {
+      advance();
       continue;
     }
-    const version = body
-      .match(/<version>\s*([^<]+)\s*<\/version>/i)?.[1]
-      ?.trim();
-    const start = match.index;
-    while (scanned < start) {
-      if (text[scanned] === "\n") line += 1;
-      scanned += 1;
+
+    const tagStart = index;
+    const tagLine = line;
+    if (text.startsWith("<!--", index)) {
+      for (let count = 0; count < 4; count += 1) advance();
+      if (!skipThrough("-->")) malformed = true;
+      continue;
     }
-    dependencies.push({
-      name: group === undefined ? artifact : `${group}:${artifact}`,
-      ...(version === undefined ? {} : { version }),
-      line,
-    });
+    if (text.startsWith("<![CDATA[", index)) {
+      for (let count = 0; count < 9; count += 1) advance();
+      if (!skipThrough("]]>")) malformed = true;
+      continue;
+    }
+    if (text.startsWith("<?", index)) {
+      advance();
+      advance();
+      if (!skipThrough("?>")) malformed = true;
+      continue;
+    }
+    if (text.startsWith("<!", index)) {
+      let quote: string | undefined;
+      let bracketDepth = 0;
+      while (index < text.length) {
+        if (index % 1024 === 0) assertWithinDeadline();
+        const character = text[index];
+        if (quote !== undefined) {
+          if (character === quote) quote = undefined;
+        } else if (character === '"' || character === "'") {
+          quote = character;
+        } else if (character === "[") {
+          bracketDepth += 1;
+        } else if (character === "]" && bracketDepth > 0) {
+          bracketDepth -= 1;
+        } else if (character === ">" && bracketDepth === 0) {
+          advance();
+          break;
+        }
+        advance();
+      }
+      continue;
+    }
+
+    advance();
+    const closing = text[index] === "/";
+    if (closing) advance();
+    while (/\s/.test(text[index] ?? "")) advance();
+    const nameStart = index;
+    while (/[A-Za-z0-9_.:-]/.test(text[index] ?? "")) advance();
+    if (nameStart === index) {
+      malformed = true;
+      continue;
+    }
+    const name = text.slice(nameStart, index).toLowerCase();
+    let quote: string | undefined;
+    let selfClosing = false;
+    let foundEnd = false;
+    while (index < text.length) {
+      if (index % 1024 === 0) assertWithinDeadline();
+      const character = text[index];
+      if (quote !== undefined) {
+        if (character === quote) quote = undefined;
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === ">") {
+        let previous = index - 1;
+        while (previous > tagStart && /\s/.test(text[previous] ?? "")) {
+          previous -= 1;
+        }
+        selfClosing = text[previous] === "/";
+        advance();
+        foundEnd = true;
+        break;
+      }
+      advance();
+    }
+    if (!foundEnd) {
+      malformed = true;
+      break;
+    }
+
+    if (closing) {
+      if (tagStack.pop() !== name) {
+        malformed = true;
+        if (dependency !== undefined) dependency.invalid = true;
+      }
+    } else if (!selfClosing) {
+      tagStack.push(name);
+    }
+
+    if (name === "project" && !closing) sawProject = true;
+    if (name === "dependency") {
+      if (closing) {
+        if (dependency === undefined) {
+          malformed = true;
+        } else if (dependency.nestedDependencies > 0) {
+          dependency.nestedDependencies -= 1;
+          dependency.invalid = true;
+        } else {
+          if (!dependency.invalid && dependency.artifact !== undefined) {
+            dependencies.push({
+              name:
+                dependency.group === undefined
+                  ? dependency.artifact
+                  : `${dependency.group}:${dependency.artifact}`,
+              ...(dependency.version === undefined
+                ? {}
+                : { version: dependency.version }),
+              line: dependency.line,
+            });
+          }
+          dependency = undefined;
+        }
+      } else if (dependency !== undefined) {
+        dependency.invalid = true;
+        dependency.nestedDependencies += 1;
+      } else if (!selfClosing) {
+        if (dependencies.length >= maximum) {
+          tagStack.pop();
+          truncated = true;
+          break;
+        }
+        dependency = {
+          line: tagLine,
+          nestedDependencies: 0,
+          invalid: false,
+        };
+      }
+      continue;
+    }
+
+    if (dependency === undefined || dependency.nestedDependencies > 0) {
+      continue;
+    }
+    if (dependency.field !== undefined) {
+      if (
+        closing &&
+        name === dependency.field &&
+        dependency.fieldStart !== undefined
+      ) {
+        const value = text.slice(dependency.fieldStart, tagStart).trim();
+        if (value !== "") {
+          if (name === "groupid" && dependency.group === undefined) {
+            dependency.group = value;
+          } else if (
+            name === "artifactid" &&
+            dependency.artifact === undefined
+          ) {
+            dependency.artifact = value;
+          } else if (name === "version" && dependency.version === undefined) {
+            dependency.version = value;
+          }
+        }
+      } else {
+        dependency.invalid = true;
+      }
+      delete dependency.field;
+      delete dependency.fieldStart;
+    }
+    if (
+      dependency.field === undefined &&
+      !closing &&
+      !selfClosing &&
+      (name === "groupid" || name === "artifactid" || name === "version")
+    ) {
+      dependency.field = name;
+      dependency.fieldStart = index;
+    }
   }
-  const malformed =
-    !/<project\b/i.test(text) ||
-    (text.match(/<dependency\b/gi)?.length ?? 0) !==
-      (text.match(/<\/dependency>/gi)?.length ?? 0);
+  if (dependency !== undefined) malformed = true;
+  malformed ||= !sawProject || (!truncated && tagStack.length > 0);
   return {
     manifest: {
       path,
@@ -689,7 +871,12 @@ export function scanManifests(
         );
         break;
       case "pom":
-        result = parsePom(file.path, file.content.text, remaining);
+        result = parsePom(
+          file.path,
+          file.content.text,
+          remaining,
+          assertWithinDeadline,
+        );
         break;
       case "cmake":
         result = parseCmake(file.path, file.content.text, remaining);

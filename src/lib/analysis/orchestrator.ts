@@ -109,44 +109,94 @@ export async function executeModuleSafely<Data>(
   }
 }
 
+function updateHashField(
+  hash: ReturnType<typeof createHash>,
+  label: string,
+  value: string,
+): void {
+  const labelBytes = Buffer.byteLength(label, "utf8");
+  const valueBytes = Buffer.byteLength(value, "utf8");
+  hash.update(`${labelBytes}:${label}${valueBytes}:`);
+  hash.update(value);
+}
+
 function snapshotAnalysisId(snapshot: RepositorySnapshot): string {
   const hash = createHash("sha256");
-  hash.update(snapshot.rootName);
-  hash.update("\0");
-  hash.update(snapshot.gitMetadata.availability);
-  hash.update(snapshot.gitMetadata.reason ?? "");
-  hash.update("\0");
-  hash.update(snapshot.scan.truncated ? "partial" : "complete");
-  hash.update("\0");
-  for (const file of [...snapshot.files].sort((a, b) =>
-    compareStableText(a.path, b.path),
-  )) {
-    hash.update(file.path);
-    hash.update("\0");
-    hash.update(String(file.metadata.sizeBytes));
-    hash.update("\0");
-    hash.update(String(file.metadata.compressedSizeBytes));
-    hash.update("\0");
-    hash.update(file.metadata.extension ?? "");
-    hash.update("\0");
-    hash.update(file.metadata.language ?? "");
-    hash.update("\0");
-    hash.update(file.content.kind);
-    hash.update("\0");
-    if (file.content.kind === "text") {
-      hash.update(file.content.text);
-    } else if (file.content.kind === "binary") {
-      hash.update(file.content.detection);
-      hash.update(String(file.content.bytesInspected));
-    } else {
-      hash.update(file.content.reason);
-      hash.update(String(file.content.bytesRead));
-    }
-    hash.update("\0");
+  const add = (label: string, value: string | number | boolean) =>
+    updateHashField(hash, label, String(value));
+
+  add("format", "repository-snapshot-v2");
+  add("schemaVersion", snapshot.schemaVersion);
+  add("rootName", snapshot.rootName);
+  add("git.availability", snapshot.gitMetadata.availability);
+  add("git.reason.present", snapshot.gitMetadata.reason !== undefined);
+  if (snapshot.gitMetadata.reason !== undefined) {
+    add("git.reason", snapshot.gitMetadata.reason);
   }
-  for (const directory of [...snapshot.directories].sort()) {
-    hash.update(directory);
-    hash.update("\0");
+  add("scan.entriesSeen", snapshot.scan.entriesSeen);
+  add("scan.totalExpandedBytes", snapshot.scan.totalExpandedBytes);
+  add("scan.textBytesRead", snapshot.scan.textBytesRead);
+  add("scan.truncated", snapshot.scan.truncated);
+
+  const files = [...snapshot.files].sort((a, b) =>
+    compareStableText(a.path, b.path),
+  );
+  add("files.count", files.length);
+  for (const file of files) {
+    add("file.path", file.path);
+    add("file.sizeBytes", file.metadata.sizeBytes);
+    add("file.compressedSizeBytes", file.metadata.compressedSizeBytes);
+    add("file.extension.present", file.metadata.extension !== undefined);
+    if (file.metadata.extension !== undefined) {
+      add("file.extension", file.metadata.extension);
+    }
+    add("file.language.present", file.metadata.language !== undefined);
+    if (file.metadata.language !== undefined) {
+      add("file.language", file.metadata.language);
+    }
+    add("file.content.kind", file.content.kind);
+    if (file.content.kind === "text") {
+      add("file.content.text", file.content.text);
+      add("file.content.bytesRead", file.content.bytesRead);
+      add("file.content.truncated", file.content.truncated);
+    } else if (file.content.kind === "binary") {
+      add("file.content.detection", file.content.detection);
+      add("file.content.bytesInspected", file.content.bytesInspected);
+    } else {
+      add("file.content.reason", file.content.reason);
+      add("file.content.bytesRead", file.content.bytesRead);
+    }
+  }
+
+  const directories = [...snapshot.directories].sort(compareStableText);
+  add("directories.count", directories.length);
+  for (const directory of directories) {
+    add("directory.path", directory);
+  }
+
+  const diagnostics = [...snapshot.diagnostics].sort(
+    (left, right) =>
+      compareStableText(left.phase, right.phase) ||
+      compareStableText(left.module ?? "", right.module ?? "") ||
+      compareStableText(left.path ?? "", right.path ?? "") ||
+      compareStableText(left.code, right.code) ||
+      compareStableText(left.severity, right.severity) ||
+      compareStableText(left.message, right.message),
+  );
+  add("diagnostics.count", diagnostics.length);
+  for (const diagnostic of diagnostics) {
+    add("diagnostic.phase", diagnostic.phase);
+    add("diagnostic.code", diagnostic.code);
+    add("diagnostic.severity", diagnostic.severity);
+    add("diagnostic.message", diagnostic.message);
+    add("diagnostic.path.present", diagnostic.path !== undefined);
+    if (diagnostic.path !== undefined) {
+      add("diagnostic.path", diagnostic.path);
+    }
+    add("diagnostic.module.present", diagnostic.module !== undefined);
+    if (diagnostic.module !== undefined) {
+      add("diagnostic.module", diagnostic.module);
+    }
   }
   return `analysis-${hash.digest("hex").slice(0, 32)}`;
 }

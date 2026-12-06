@@ -1,11 +1,12 @@
 import { performance } from "node:perf_hooks";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   analyzeRepository,
   executeModuleSafely,
 } from "../../src/lib/analysis/orchestrator";
 import { PROCESSING_LIMITS } from "../../src/lib/analysis/limits";
+import { scanManifests } from "../../src/lib/analysis/manifests";
 import type {
   AnalysisContext,
   AnalysisModule,
@@ -15,6 +16,7 @@ import {
   repositorySnapshotSchema,
   type RepositorySnapshot,
 } from "../../src/lib/analysis/schema";
+import { inventoryModule } from "../../src/lib/analysis/modules/inventory";
 
 function makeSnapshot(
   files: Record<string, string>,
@@ -222,6 +224,77 @@ describe("deterministic archaeological analysis", () => {
     ).toBe("info");
   });
 
+  it("ignores comment-like strings and preserves comment lines across CR-only input", async () => {
+    const snapshot = makeSnapshot({
+      "src/main.c": [
+        'const char *url = "https://example.com/TODO";',
+        String.raw`const char *escaped = "escaped \" // FIXME";`,
+        "// HACK genuine",
+        "/*",
+        "  XXX multiline",
+        "*/",
+      ].join("\r"),
+      "src/app.py": [
+        'message = "# TODO"',
+        String.raw`quote = "escaped \" # HACK"`,
+        'description = """first',
+        "# BUG in multiline string",
+        'last"""',
+        "# FIXME genuine",
+      ].join("\r"),
+      "src/config.yaml": [
+        'quoted: "# TODO"',
+        "message: |",
+        "  # FIXME in block scalar",
+        "# HACK genuine",
+      ].join("\r"),
+      "src/query.sql": [
+        "SELECT '-- TODO' AS message;",
+        "SELECT 'escaped ''-- HACK' AS message;",
+        "SELECT 'first",
+        "-- FIXME in multiline string",
+        "last';",
+        "-- BUG genuine",
+      ].join("\r"),
+    });
+    const result = await analyzeRepository(snapshot);
+    const markers = result.modules.todos.findings.map((finding) => {
+      const evidence = result.modules.todos.evidence.find(
+        (item) => item.id === finding.evidenceIds[0],
+      );
+      return {
+        marker: finding.title,
+        path: evidence?.source === "file" ? evidence.path : undefined,
+        line: evidence?.source === "file" ? evidence.lineStart : undefined,
+      };
+    });
+
+    expect(markers).toEqual([
+      { marker: "FIXME marker", path: "src/app.py", line: 6 },
+      { marker: "HACK marker", path: "src/config.yaml", line: 4 },
+      { marker: "HACK marker", path: "src/main.c", line: 3 },
+      { marker: "XXX marker", path: "src/main.c", line: 5 },
+      { marker: "BUG marker", path: "src/query.sql", line: 6 },
+    ]);
+  });
+
+  it("enforces the TODO budget while scanning across files", async () => {
+    const maximum = PROCESSING_LIMITS.maxTodoFindings;
+    const snapshot = makeSnapshot({
+      "a.ts": "// TODO first file\n".repeat(Math.floor(maximum / 2)),
+      "b.ts": "// TODO ".repeat(maximum),
+    });
+    const result = await analyzeRepository(snapshot);
+
+    expect(result.modules.todos.findings).toHaveLength(maximum);
+    expect(result.modules.todos.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "todo-finding-limit" }),
+      ]),
+    );
+    expect(result.modules.todos.status).toBe("partial");
+  });
+
   it("builds deduplicated TypeScript import edges and reports unresolved internal references", async () => {
     const result = await analyzeRepository(sampleSnapshot());
     const graph = result.report.dependencyGraph;
@@ -303,6 +376,64 @@ describe("deterministic archaeological analysis", () => {
     ).toBe(true);
   });
 
+  it("deduplicates identical import edges, recognizes self-imports, and excludes acyclic graphs from cycles", async () => {
+    const duplicate = await analyzeRepository(
+      makeSnapshot({
+        "src/a.ts": 'import "./b";\nimport "./b";\n',
+        "src/b.ts": "export {};\n",
+      }),
+    );
+    const duplicateEdges = duplicate.report.dependencyGraph.edges.filter(
+      (edge) =>
+        edge.fromPath === "src/a.ts" &&
+        edge.moduleSpecifier === "./b" &&
+        edge.relationship === "static-import",
+    );
+    expect(duplicateEdges).toHaveLength(1);
+
+    const selfImport = await analyzeRepository(
+      makeSnapshot({ "src/self.ts": 'import "./self";\n' }),
+    );
+    expect(selfImport.report.dependencyGraph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fromPath: "src/self.ts",
+          toPath: "src/self.ts",
+          resolution: "resolved",
+        }),
+      ]),
+    );
+    expect(selfImport.report.architecture.circularDependencies).toContainEqual([
+      "src/self.ts",
+    ]);
+
+    const acyclic = await analyzeRepository(
+      makeSnapshot({
+        "src/a.ts": 'import "./b";\n',
+        "src/b.ts": 'import "./c";\n',
+        "src/c.ts": "export {};\n",
+      }),
+    );
+    expect(acyclic.report.architecture.circularDependencies).toEqual([]);
+  });
+
+  it("diagnoses nonliteral dynamic imports without inventing graph edges", async () => {
+    const result = await analyzeRepository(
+      makeSnapshot({
+        "src/index.ts":
+          "const modulePath = getPath();\nconst loaded = import(modulePath);\n",
+      }),
+    );
+
+    expect(result.report.dependencyGraph.edges).toEqual([]);
+    expect(result.modules.imports.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "nonliteral-dynamic-import" }),
+      ]),
+    );
+    expect(result.modules.imports.status).toBe("partial");
+  });
+
   it("skips Git history with an explicit diagnostic and does not infer activity", async () => {
     const result = await analyzeRepository(sampleSnapshot(), {
       analyzedAt: new Date("2026-01-02T03:04:05.000Z"),
@@ -332,6 +463,76 @@ describe("deterministic archaeological analysis", () => {
     expect(analysisResultSchema.safeParse(first).success).toBe(true);
   });
 
+  it("keeps analysis IDs stable when unordered snapshot collections are reordered", async () => {
+    const snapshot = repositorySnapshotSchema.parse({
+      ...sampleSnapshot(),
+      diagnostics: [
+        {
+          phase: "snapshot",
+          code: "warning-a",
+          severity: "warning",
+          message: "First stable diagnostic.",
+        },
+        {
+          phase: "snapshot",
+          code: "warning-b",
+          severity: "info",
+          message: "Second stable diagnostic.",
+        },
+      ],
+    });
+    const reordered = repositorySnapshotSchema.parse({
+      ...snapshot,
+      files: [...snapshot.files].reverse(),
+      directories: [...snapshot.directories].reverse(),
+      diagnostics: [...snapshot.diagnostics].reverse(),
+    });
+    const options = { analyzedAt: new Date("2026-01-02T03:04:05.000Z") };
+
+    expect((await analyzeRepository(snapshot, options)).analysisId).toBe(
+      (await analyzeRepository(reordered, options)).analysisId,
+    );
+  });
+
+  it("changes analysis IDs when content availability or snapshot diagnostics change", async () => {
+    const snapshot = sampleSnapshot();
+    const firstFile = snapshot.files[0];
+    if (firstFile === undefined || firstFile.content.kind !== "text") {
+      throw new Error("Expected a text fixture file");
+    }
+    const truncated = repositorySnapshotSchema.parse({
+      ...snapshot,
+      files: snapshot.files.map((file, index) =>
+        index === 0
+          ? {
+              ...file,
+              content: { ...firstFile.content, truncated: true },
+            }
+          : file,
+      ),
+    });
+    const diagnostic = repositorySnapshotSchema.parse({
+      ...snapshot,
+      diagnostics: [
+        {
+          phase: "snapshot",
+          code: "synthetic-scan-warning",
+          severity: "warning",
+          message: "A fixture diagnostic affects report contents.",
+        },
+      ],
+    });
+    const options = { analyzedAt: new Date("2026-01-02T03:04:05.000Z") };
+    const baseId = (await analyzeRepository(snapshot, options)).analysisId;
+
+    expect((await analyzeRepository(truncated, options)).analysisId).not.toBe(
+      baseId,
+    );
+    expect((await analyzeRepository(diagnostic, options)).analysisId).not.toBe(
+      baseId,
+    );
+  });
+
   it("reports malformed manifests and invalid source syntax as partial module results", async () => {
     const snapshot = makeSnapshot({
       "package.json": '{"dependencies":',
@@ -349,6 +550,54 @@ describe("deterministic archaeological analysis", () => {
     expect(result.modules.imports.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ code: "source-parse-error" }),
+      ]),
+    );
+  });
+
+  it("extracts valid Maven dependencies and line numbers with the bounded XML scanner", async () => {
+    const snapshot = makeSnapshot({
+      "pom.xml": [
+        "<!-- <dependency><artifactId>ignored</artifactId></dependency> -->",
+        "<project>",
+        "  <dependencies>",
+        "    <dependency>",
+        "      <groupId>org.example</groupId>",
+        "      <artifactId>sample</artifactId>",
+        "      <version>1.2.3</version>",
+        "    </dependency>",
+        "  </dependencies>",
+        "</project>",
+      ].join("\r"),
+    });
+    const parsedManifest = scanManifests(snapshot).manifests[0];
+    const result = await analyzeRepository(snapshot);
+    const dependency = result.report.fingerprint.manifests[0]?.dependencies[0];
+
+    expect(dependency).toMatchObject({
+      name: "org.example:sample",
+      version: "1.2.3",
+    });
+    expect(parsedManifest?.dependencies[0]?.line).toBe(4);
+    expect(result.modules.dependencies.evidence).toContainEqual(
+      expect.objectContaining({ source: "archive-metadata" }),
+    );
+    expect(result.modules.dependencies.diagnostics).toEqual([]);
+  });
+
+  it("bounds malformed Maven XML scanning on repeated unclosed dependency tags", async () => {
+    const malformedPom =
+      "<project><dependencies>" + "<dependency>".repeat(30_000);
+    const snapshot = makeSnapshot({ "pom.xml": malformedPom });
+    const startedAt = performance.now();
+    const result = await analyzeRepository(snapshot);
+    const elapsedMs = performance.now() - startedAt;
+    const manifest = result.report.fingerprint.manifests[0];
+
+    expect(elapsedMs).toBeLessThan(1_500);
+    expect(manifest?.dependencies).toEqual([]);
+    expect(result.modules.dependencies.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "malformed-manifest" }),
       ]),
     );
   });
@@ -378,6 +627,74 @@ describe("deterministic archaeological analysis", () => {
     );
   });
 
+  it("assembles valid results for empty and content-unavailable repositories", async () => {
+    const emptyResult = await analyzeRepository(makeSnapshot({}));
+    expect(emptyResult.repository.fileCount).toBe(0);
+    expect(emptyResult.report.dependencyGraph).toEqual({
+      nodes: [],
+      edges: [],
+    });
+    expect(emptyResult.modules.todos.findings).toEqual([]);
+    expect(analysisResultSchema.safeParse(emptyResult).success).toBe(true);
+
+    const binaryBase = makeSnapshot({ "assets/image.png": "png-data" });
+    const binaryFile = binaryBase.files[0];
+    if (binaryFile === undefined) throw new Error("Expected binary fixture");
+    const binarySnapshot = repositorySnapshotSchema.parse({
+      ...binaryBase,
+      files: [
+        {
+          ...binaryFile,
+          content: {
+            kind: "binary",
+            bytesInspected: binaryFile.metadata.sizeBytes,
+            detection: "known-signature",
+          },
+        },
+      ],
+      scan: { ...binaryBase.scan, textBytesRead: 0 },
+    });
+    const binaryResult = await analyzeRepository(binarySnapshot);
+    expect(binaryResult.modules.todos.findings).toEqual([]);
+    expect(binaryResult.report.dependencyGraph).toEqual({
+      nodes: [],
+      edges: [],
+    });
+    expect(analysisResultSchema.safeParse(binaryResult).success).toBe(true);
+
+    const unavailableBase = makeSnapshot({
+      "src/unavailable.ts": "export {};\n",
+    });
+    const unavailableFile = unavailableBase.files[0];
+    if (unavailableFile === undefined) {
+      throw new Error("Expected unavailable fixture");
+    }
+    const unavailableSnapshot = repositorySnapshotSchema.parse({
+      ...unavailableBase,
+      files: [
+        {
+          ...unavailableFile,
+          content: {
+            kind: "unavailable",
+            bytesRead: 0,
+            reason: "read-error",
+          },
+        },
+      ],
+      scan: { ...unavailableBase.scan, textBytesRead: 0, truncated: true },
+    });
+    const unavailableResult = await analyzeRepository(unavailableSnapshot);
+    expect(unavailableResult.modules.todos.findings).toEqual([]);
+    expect(unavailableResult.modules.imports.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "source-content-unavailable" }),
+      ]),
+    );
+    expect(analysisResultSchema.safeParse(unavailableResult).success).toBe(
+      true,
+    );
+  });
+
   it("validates report finding references against canonical module contributions", async () => {
     const result = await analyzeRepository(sampleSnapshot());
     const invalid = {
@@ -389,6 +706,79 @@ describe("deterministic archaeological analysis", () => {
     };
 
     expect(analysisResultSchema.safeParse(invalid).success).toBe(false);
+  });
+
+  it("rejects graph edges whose imports evidence points to another path or line", async () => {
+    const result = await analyzeRepository(sampleSnapshot());
+    const edge = result.report.dependencyGraph.edges[0];
+    if (edge === undefined) throw new Error("Expected an import edge");
+
+    const mismatchedPath = {
+      ...result,
+      modules: {
+        ...result.modules,
+        imports: {
+          ...result.modules.imports,
+          evidence: result.modules.imports.evidence.map((item) =>
+            item.id === edge.evidenceId && item.source === "file"
+              ? { ...item, path: "src/other.ts" }
+              : item,
+          ),
+        },
+      },
+    };
+    const mismatchedLine = {
+      ...result,
+      modules: {
+        ...result.modules,
+        imports: {
+          ...result.modules.imports,
+          evidence: result.modules.imports.evidence.map((item) =>
+            item.id === edge.evidenceId && item.source === "file"
+              ? {
+                  ...item,
+                  lineStart: (item.lineStart ?? 0) + 1,
+                  lineEnd: (item.lineEnd ?? 0) + 1,
+                }
+              : item,
+          ),
+        },
+      },
+    };
+
+    expect(analysisResultSchema.safeParse(mismatchedPath).success).toBe(false);
+    expect(analysisResultSchema.safeParse(mismatchedLine).success).toBe(false);
+  });
+
+  it("rejects graph architecture metrics inconsistent with structured edges", async () => {
+    const result = await analyzeRepository(sampleSnapshot());
+    const invalidDegrees = {
+      ...result,
+      report: {
+        ...result.report,
+        architecture: {
+          ...result.report.architecture,
+          degrees: result.report.architecture.degrees.map((degree, index) =>
+            index === 0
+              ? { ...degree, outDegree: degree.outDegree + 1 }
+              : degree,
+          ),
+        },
+      },
+    };
+    const invalidHotspots = {
+      ...result,
+      report: {
+        ...result.report,
+        architecture: {
+          ...result.report.architecture,
+          potentialHotspots: [],
+        },
+      },
+    };
+
+    expect(analysisResultSchema.safeParse(invalidDegrees).success).toBe(false);
+    expect(analysisResultSchema.safeParse(invalidHotspots).success).toBe(false);
   });
 
   it("isolates module failures so other module executions remain usable", async () => {
@@ -428,5 +818,25 @@ describe("deterministic archaeological analysis", () => {
     expect(failed.contribution.status).toBe("failed");
     expect(failed.contribution.diagnostics[0]?.severity).toBe("error");
     expect(succeeded.contribution.status).toBe("complete");
+  });
+
+  it("continues full orchestration and validates the report after one module fails", async () => {
+    const spy = vi.spyOn(inventoryModule, "run").mockImplementation(() => {
+      throw new Error("synthetic inventory failure");
+    });
+
+    try {
+      const result = await analyzeRepository(
+        makeSnapshot({ "src/index.ts": "export {};\n" }),
+      );
+
+      expect(result.modules.inventory.status).toBe("failed");
+      expect(result.modules.languages.status).toBe("complete");
+      expect(result.modules.todos.status).toBe("complete");
+      expect(result.modules.imports.status).toBe("complete");
+      expect(analysisResultSchema.safeParse(result).success).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
