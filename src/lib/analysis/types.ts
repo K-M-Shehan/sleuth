@@ -1,10 +1,12 @@
 export type {
   AnalysisDiagnostic,
+  AnalysisFingerprint,
   AnalysisResult,
   Evidence,
   Finding,
   GitMetadata,
   GitMetadataAvailability,
+  InvestigationReport,
   ModuleContribution,
   ModuleId,
   ModuleOutcome,

@@ -306,6 +306,7 @@ const findingBaseSchema = z.object({
   category: z.string().min(1).max(100),
   title: z.string().min(1).max(200),
   summary: z.string().min(1).max(2000),
+  severity: z.enum(["info", "low", "medium", "high"]).optional(),
   evidenceIds: z.array(z.string().regex(evidenceIdPattern)).min(1).max(100),
 });
 
@@ -324,9 +325,15 @@ export const moduleContributionSchema = z
   .object({
     module: moduleIdSchema,
     status: moduleStatusSchema,
-    findings: z.array(findingSchema).max(5000),
-    evidence: z.array(evidenceSchema).max(10_000),
-    diagnostics: z.array(analysisDiagnosticSchema).max(1000),
+    findings: z
+      .array(findingSchema)
+      .max(PROCESSING_LIMITS.maxFindingsPerModule),
+    evidence: z
+      .array(evidenceSchema)
+      .max(PROCESSING_LIMITS.maxEvidencePerModule),
+    diagnostics: z
+      .array(analysisDiagnosticSchema)
+      .max(PROCESSING_LIMITS.maxDiagnosticsPerModule),
   })
   .strict()
   .superRefine((contribution, context) => {
@@ -428,6 +435,198 @@ export interface ModuleContribution {
 }
 export type ModuleOutcome = ModuleContribution;
 
+const languageProfileSchema = z
+  .object({
+    language: z.string().min(1).max(40),
+    fileCount: z.number().int().min(0).max(PROCESSING_LIMITS.maxArchiveEntries),
+    percentage: z.number().min(0).max(100),
+    evidenceIds: z.array(z.string().regex(evidenceIdPattern)).max(100),
+  })
+  .strict();
+
+const dependencyRecordSchema = z
+  .object({
+    name: z.string().min(1).max(200),
+    version: z.string().max(200).optional(),
+    evidenceIds: z.array(z.string().regex(evidenceIdPattern)).max(5),
+  })
+  .strict();
+
+const manifestRecordSchema = z
+  .object({
+    path: pathSchema,
+    ecosystem: z.enum(["javascript", "python", "java", "rust", "cpp"]),
+    packageManager: z.string().min(1).max(40).optional(),
+    dependencyCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(PROCESSING_LIMITS.maxManifestDependencies),
+    truncated: z.boolean(),
+    dependencies: z
+      .array(dependencyRecordSchema)
+      .max(PROCESSING_LIMITS.maxManifestDependencies),
+    evidenceIds: z.array(z.string().regex(evidenceIdPattern)).max(100),
+  })
+  .strict();
+
+const frameworkRecordSchema = z
+  .object({
+    name: z.string().min(1).max(100),
+    ecosystem: z.enum(["javascript", "python", "java", "rust", "cpp"]),
+    confidence: z.number().min(0).max(1),
+    rationale: z.string().min(1).max(500),
+    evidenceIds: z.array(z.string().regex(evidenceIdPattern)).min(1).max(100),
+  })
+  .strict();
+
+const configurationRecordSchema = z
+  .object({
+    path: pathSchema,
+    kind: z.string().min(1).max(100),
+    evidenceId: z.string().regex(evidenceIdPattern),
+  })
+  .strict();
+
+const packageManagerRecordSchema = z
+  .object({
+    name: z.string().min(1).max(40),
+    ecosystem: z.enum(["javascript", "python", "java", "rust", "cpp"]),
+    evidenceIds: z.array(z.string().regex(evidenceIdPattern)).min(1).max(100),
+  })
+  .strict();
+
+const analysisFingerprintSchema = z
+  .object({
+    fileCount: z.number().int().min(0).max(PROCESSING_LIMITS.maxArchiveEntries),
+    directoryCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(PROCESSING_LIMITS.maxDirectoryCount),
+    sourceFileCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(PROCESSING_LIMITS.maxArchiveEntries),
+    languages: z.array(languageProfileSchema).max(20),
+    manifests: z
+      .array(manifestRecordSchema)
+      .max(PROCESSING_LIMITS.maxArchiveEntries),
+    packageManagers: z.array(packageManagerRecordSchema).max(20),
+    frameworks: z.array(frameworkRecordSchema).max(100),
+    configurations: z
+      .array(configurationRecordSchema)
+      .max(PROCESSING_LIMITS.maxArchiveEntries),
+  })
+  .strict();
+export type AnalysisFingerprint = z.infer<typeof analysisFingerprintSchema>;
+
+const dependencyGraphNodeSchema = z
+  .object({
+    path: pathSchema,
+    language: repositoryLanguageSchema,
+  })
+  .strict();
+
+const dependencyGraphEdgeSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    fromPath: pathSchema,
+    toPath: pathSchema.optional(),
+    moduleSpecifier: z.string().min(1).max(500),
+    relationship: z.enum([
+      "static-import",
+      "type-import",
+      "re-export",
+      "dynamic-import",
+      "require",
+    ]),
+    resolution: z.enum(["resolved", "external", "unresolved"]),
+    line: z.number().int().positive(),
+    evidenceId: z.string().regex(evidenceIdPattern),
+    reason: z.string().min(1).max(300).optional(),
+  })
+  .strict()
+  .superRefine((edge, context) => {
+    if ((edge.resolution === "resolved") !== (edge.toPath !== undefined)) {
+      context.addIssue({
+        code: "custom",
+        message: "Only resolved internal edges may have a target path",
+        path: ["toPath"],
+      });
+    }
+  });
+
+const architectureDegreeSchema = z
+  .object({
+    path: pathSchema,
+    inDegree: z.number().int().min(0),
+    outDegree: z.number().int().min(0),
+  })
+  .strict();
+
+const architectureHotspotSchema = z
+  .object({
+    path: pathSchema,
+    inDegree: z.number().int().min(0),
+    observation: z.string().min(1).max(300),
+    interpretation: z.string().min(1).max(500),
+  })
+  .strict();
+
+const architectureMetricsSchema = z
+  .object({
+    moduleCount: z.number().int().min(0).max(PROCESSING_LIMITS.maxImportFiles),
+    resolvedInternalEdgeCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(PROCESSING_LIMITS.maxGraphEdges),
+    unresolvedEdgeCount: z
+      .number()
+      .int()
+      .min(0)
+      .max(PROCESSING_LIMITS.maxGraphEdges),
+    degrees: z
+      .array(architectureDegreeSchema)
+      .max(PROCESSING_LIMITS.maxImportFiles),
+    highlyConnectedModules: z
+      .array(pathSchema)
+      .max(PROCESSING_LIMITS.maxImportFiles),
+    potentialHotspots: z
+      .array(architectureHotspotSchema)
+      .max(PROCESSING_LIMITS.maxImportFiles),
+    circularDependencies: z
+      .array(z.array(pathSchema).min(1).max(PROCESSING_LIMITS.maxImportFiles))
+      .max(PROCESSING_LIMITS.maxImportFiles),
+  })
+  .strict();
+
+const investigationReportSchema = z
+  .object({
+    projectSummary: z.string().min(1).max(2000),
+    fingerprint: analysisFingerprintSchema,
+    importantFindingIds: z.array(z.string().regex(findingIdPattern)).max(100),
+    unfinishedWorkFindingIds: z
+      .array(z.string().regex(findingIdPattern))
+      .max(PROCESSING_LIMITS.maxTodoFindings),
+    dependencyGraph: z
+      .object({
+        nodes: z
+          .array(dependencyGraphNodeSchema)
+          .max(PROCESSING_LIMITS.maxImportFiles),
+        edges: z
+          .array(dependencyGraphEdgeSchema)
+          .max(PROCESSING_LIMITS.maxGraphEdges),
+      })
+      .strict(),
+    architecture: architectureMetricsSchema,
+    limitations: z.array(z.string().min(1).max(500)).max(50),
+  })
+  .strict();
+export type InvestigationReport = z.infer<typeof investigationReportSchema>;
+
 export const analysisResultSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -435,6 +634,7 @@ export const analysisResultSchema = z
     repository: z
       .object({
         archiveName: z.string().min(1).max(255),
+        rootName: z.string().min(1).max(255),
         analyzedAt: z.iso.datetime(),
         fileCount: z
           .number()
@@ -445,20 +645,171 @@ export const analysisResultSchema = z
           .number()
           .int()
           .min(0)
-          .max(PROCESSING_LIMITS.maxArchiveEntries),
+          .max(PROCESSING_LIMITS.maxDirectoryCount),
         truncated: z.boolean(),
       })
       .strict(),
     modules: z.record(moduleIdSchema, moduleContributionSchema),
+    diagnostics: z.array(analysisDiagnosticSchema).max(10_000),
+    report: investigationReportSchema,
   })
   .strict()
   .superRefine((result, context) => {
+    const findingIds = new Set<string>();
+    const evidenceIdsByModule = new Map<ModuleId, Set<string>>();
     for (const moduleId of MODULE_IDS) {
       if (result.modules[moduleId]?.module !== moduleId) {
         context.addIssue({
           code: "custom",
           message: `Module result key "${moduleId}" must match its owner`,
           path: ["modules", moduleId, "module"],
+        });
+      }
+      for (const finding of result.modules[moduleId]?.findings ?? []) {
+        findingIds.add(finding.id);
+      }
+      const ownedEvidenceIds = new Set<string>();
+      for (const evidence of result.modules[moduleId]?.evidence ?? []) {
+        ownedEvidenceIds.add(evidence.id);
+      }
+      evidenceIdsByModule.set(moduleId, ownedEvidenceIds);
+    }
+
+    if (
+      result.report.fingerprint.fileCount !== result.repository.fileCount ||
+      result.report.fingerprint.directoryCount !==
+        result.repository.directoryCount
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Report inventory counts must match repository metadata",
+        path: ["report", "fingerprint"],
+      });
+    }
+
+    for (const findingId of [
+      ...result.report.importantFindingIds,
+      ...result.report.unfinishedWorkFindingIds,
+    ]) {
+      if (!findingIds.has(findingId)) {
+        context.addIssue({
+          code: "custom",
+          message: `Report references missing finding: ${findingId}`,
+          path: ["report"],
+        });
+      }
+    }
+    for (const findingId of result.report.unfinishedWorkFindingIds) {
+      if (
+        !result.modules.todos?.findings.some(
+          (finding) => finding.id === findingId,
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: `Unfinished-work ID must belong to the TODO module: ${findingId}`,
+          path: ["report", "unfinishedWorkFindingIds"],
+        });
+      }
+    }
+
+    for (const [index, node] of result.report.dependencyGraph.nodes.entries()) {
+      if (result.report.architecture.degrees[index]?.path !== node.path) {
+        context.addIssue({
+          code: "custom",
+          message: "Architecture degrees must align with graph nodes",
+          path: ["report", "architecture", "degrees", index, "path"],
+        });
+      }
+    }
+    if (
+      result.report.architecture.moduleCount !==
+        result.report.dependencyGraph.nodes.length ||
+      result.report.architecture.degrees.length !==
+        result.report.dependencyGraph.nodes.length ||
+      result.report.architecture.resolvedInternalEdgeCount !==
+        result.report.dependencyGraph.edges.filter(
+          (edge) => edge.resolution === "resolved",
+        ).length ||
+      result.report.architecture.unresolvedEdgeCount !==
+        result.report.dependencyGraph.edges.filter(
+          (edge) => edge.resolution === "unresolved",
+        ).length
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Architecture module counts must match graph nodes",
+        path: ["report", "architecture"],
+      });
+    }
+
+    const graphNodePaths = new Set(
+      result.report.dependencyGraph.nodes.map((node) => node.path),
+    );
+    for (const [index, edge] of result.report.dependencyGraph.edges.entries()) {
+      if (!evidenceIdsByModule.get("imports")?.has(edge.evidenceId)) {
+        context.addIssue({
+          code: "custom",
+          message: `Graph edge must reference import-module evidence: ${edge.evidenceId}`,
+          path: ["report", "dependencyGraph", "edges", index, "evidenceId"],
+        });
+      }
+      if (
+        !graphNodePaths.has(edge.fromPath) ||
+        (edge.toPath !== undefined && !graphNodePaths.has(edge.toPath))
+      ) {
+        context.addIssue({
+          code: "custom",
+          message: "Graph edge endpoints must exist in the dependency graph",
+          path: ["report", "dependencyGraph", "edges", index],
+        });
+      }
+    }
+
+    const reportEvidenceGroups: [ModuleId, string[]][] = [
+      [
+        "languages",
+        result.report.fingerprint.languages.flatMap(
+          (language) => language.evidenceIds,
+        ),
+      ],
+      [
+        "dependencies",
+        result.report.fingerprint.manifests.flatMap((manifest) => [
+          ...manifest.evidenceIds,
+          ...manifest.dependencies.flatMap(
+            (dependency) => dependency.evidenceIds,
+          ),
+        ]),
+      ],
+      [
+        "dependencies",
+        result.report.fingerprint.packageManagers.flatMap(
+          (manager) => manager.evidenceIds,
+        ),
+      ],
+      [
+        "frameworks",
+        result.report.fingerprint.frameworks.flatMap(
+          (framework) => framework.evidenceIds,
+        ),
+      ],
+      [
+        "inventory",
+        result.report.fingerprint.configurations.map(
+          (configuration) => configuration.evidenceId,
+        ),
+      ],
+    ];
+    for (const [moduleId, references] of reportEvidenceGroups) {
+      for (const evidenceId of references) {
+        if (evidenceIdsByModule.get(moduleId)?.has(evidenceId)) {
+          continue;
+        }
+        context.addIssue({
+          code: "custom",
+          message: `Fingerprint reference is not owned by ${moduleId}: ${evidenceId}`,
+          path: ["report", "fingerprint"],
         });
       }
     }

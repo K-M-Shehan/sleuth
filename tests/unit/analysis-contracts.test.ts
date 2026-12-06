@@ -45,11 +45,13 @@ const validAnalysisResult = {
   analysisId: "analysis-001",
   repository: {
     archiveName: "project.zip",
+    rootName: "project",
     analyzedAt: "2026-12-06T08:30:00.000Z",
     fileCount: 1,
     directoryCount: 1,
     truncated: false,
   },
+  diagnostics: [],
   modules: {
     inventory: emptyContribution("inventory"),
     languages: emptyContribution("languages"),
@@ -70,6 +72,43 @@ const validAnalysisResult = {
         },
       ],
     },
+  },
+  report: {
+    projectSummary:
+      "project contains 1 files and 1 directories; TypeScript (1); no framework indicators were detected.",
+    fingerprint: {
+      fileCount: 1,
+      directoryCount: 1,
+      sourceFileCount: 1,
+      languages: [
+        {
+          language: "TypeScript",
+          fileCount: 1,
+          percentage: 100,
+          evidenceIds: [],
+        },
+      ],
+      manifests: [],
+      packageManagers: [],
+      frameworks: [],
+      configurations: [],
+    },
+    importantFindingIds: [],
+    unfinishedWorkFindingIds: [],
+    dependencyGraph: {
+      nodes: [{ path: "src/index.ts", language: "typescript" }],
+      edges: [],
+    },
+    architecture: {
+      moduleCount: 1,
+      resolvedInternalEdgeCount: 0,
+      unresolvedEdgeCount: 0,
+      degrees: [{ path: "src/index.ts", inDegree: 0, outDegree: 0 }],
+      highlyConnectedModules: [],
+      potentialHotspots: [],
+      circularDependencies: [],
+    },
+    limitations: [],
   },
 };
 
