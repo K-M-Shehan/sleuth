@@ -42,6 +42,8 @@ const pathSchema = z
 
 export const normalizedRepositoryPathSchema = pathSchema;
 export type NormalizedRepositoryPath = z.infer<typeof pathSchema>;
+export const repositoryLanguageSchema = z.enum(["javascript", "typescript"]);
+export type RepositoryLanguage = z.infer<typeof repositoryLanguageSchema>;
 
 const scanDiagnosticSchema = z
   .object({
@@ -56,7 +58,9 @@ const scanDiagnosticSchema = z
 
 export const analysisDiagnosticSchema = scanDiagnosticSchema;
 export type AnalysisDiagnostic = z.infer<typeof analysisDiagnosticSchema>;
-export type GitMetadataAvailability = z.infer<typeof gitMetadataSchema>;
+export type GitMetadataAvailability = z.infer<
+  typeof gitMetadataSchema
+>["availability"];
 
 const repositoryTextContentSchema = z
   .object({
@@ -74,7 +78,7 @@ const repositoryTextContentSchema = z
 const repositoryBinaryContentSchema = z
   .object({
     kind: z.literal("binary"),
-    bytesInspected: z.number().int().min(0).max(8192),
+    bytesInspected: z.number().int().min(0).max(PROCESSING_LIMITS.maxFileBytes),
     detection: z.enum(["nul-byte", "invalid-utf8", "known-signature"]),
   })
   .strict();
@@ -111,6 +115,11 @@ export const repositoryFileSchema = z
           .int()
           .min(0)
           .max(PROCESSING_LIMITS.maxArchiveBytes),
+        extension: z
+          .string()
+          .regex(/^\.[a-z0-9][a-z0-9._+-]{0,30}$/)
+          .optional(),
+        language: repositoryLanguageSchema.optional(),
       })
       .strict(),
     content: z.discriminatedUnion("kind", [
@@ -155,13 +164,28 @@ export type RepositoryScanSummary = z.infer<typeof repositoryScanSummarySchema>;
 export const repositorySnapshotSchema = z
   .object({
     schemaVersion: z.literal(1),
+    rootName: z
+      .string()
+      .min(1)
+      .max(255)
+      .refine(
+        (name) =>
+          name !== "." &&
+          name !== ".." &&
+          !name.includes("/") &&
+          !name.includes("\\") &&
+          !/[\u0000-\u001f]/.test(name),
+        "Root name must be a single safe path component",
+      ),
     files: z
       .array(repositoryFileSchema)
       .max(PROCESSING_LIMITS.maxArchiveEntries),
-    directories: z.array(pathSchema).max(PROCESSING_LIMITS.maxArchiveEntries),
+    directories: z.array(pathSchema).max(PROCESSING_LIMITS.maxDirectoryCount),
     gitMetadata: gitMetadataSchema,
     scan: repositoryScanSummarySchema,
-    diagnostics: z.array(analysisDiagnosticSchema).max(1000),
+    diagnostics: z
+      .array(analysisDiagnosticSchema)
+      .max(PROCESSING_LIMITS.maxArchiveEntries),
   })
   .strict()
   .superRefine((snapshot, context) => {
@@ -202,6 +226,7 @@ export const repositorySnapshotSchema = z
   });
 export interface RepositorySnapshot {
   schemaVersion: 1;
+  rootName: string;
   files: RepositoryFile[];
   directories: NormalizedRepositoryPath[];
   gitMetadata: GitMetadata;

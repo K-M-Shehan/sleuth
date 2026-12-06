@@ -10,6 +10,7 @@ export type {
   ModuleOutcome,
   ModuleStatus,
   NormalizedRepositoryPath,
+  RepositoryLanguage,
   RepositoryFile,
   RepositoryScanSummary,
   RepositorySnapshot,

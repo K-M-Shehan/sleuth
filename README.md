@@ -1,8 +1,9 @@
 # Digital Archaeologist
 
-A web-based repository investigation tool. Stage 1 establishes the Next.js
-application foundation and the validated, UI-independent analysis contracts.
-Repository upload and analysis features are not implemented yet.
+A web-based repository investigation tool. The current foundation includes
+validated, UI-independent analysis contracts and secure ZIP ingestion that
+builds normalized repository snapshots. Analysis modules and the dashboard are
+not implemented yet.
 
 ## Development
 
@@ -17,7 +18,7 @@ npm run test:e2e
 The Playwright suite uses Chromium. Install its browser once with
 `npx playwright install chromium` if it is not already available.
 
-## Analysis contracts
+## Analysis and ingestion contracts
 
 `src/lib/analysis/schema.ts` owns the Zod schemas and inferred TypeScript types.
 `RepositorySnapshot` is the bounded, normalized input expected by future
@@ -32,6 +33,22 @@ Finding IDs use `finding:<module>:<stable-token>` and evidence IDs use
 every finding to reference evidence from the same module. Facts and hypotheses
 are separate variants; hypotheses require a confidence value.
 
-`src/lib/analysis/limits.ts` defines the resource ceilings and deadlines for
-future archive and analysis stages. The upload processor and enforcement are
-intentionally out of scope for Stage 1.
+`src/lib/archive/inspect-zip.ts` exports `ingestZip`, which accepts an
+`AsyncIterable<Uint8Array>` and returns a validated `RepositorySnapshot`.
+Archive entries are streamed from a private temporary file; the archive is
+never extracted, and uploaded content is never executed. The processor is
+independent of Next.js and React.
+
+If every entry belongs to one top-level directory, that directory becomes the
+repository root and is removed from snapshot paths. Otherwise, paths remain
+relative to the archive root and the archive filename supplies the root name.
+An archive containing `.git/` reports Git metadata as available, but this
+stage does not inspect Git history. Files under `.git/` are excluded from the
+ordinary file inventory.
+
+`src/lib/analysis/limits.ts` defines the enforced ceilings: 25 MiB compressed
+archive, 10,000 ZIP entries, 20,000 snapshot directories, 100 MiB expanded
+content, 1 MiB per file, 50 MiB total text, 32 path components, and separate
+15-second archive, 25-second snapshot-scan, and 45-second overall deadlines.
+Oversized or unreadable file content remains represented in the inventory
+where possible, with a diagnostic and partial-scan status.

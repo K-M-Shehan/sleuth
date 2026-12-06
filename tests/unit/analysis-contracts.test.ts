@@ -8,6 +8,7 @@ import {
 
 const validSnapshot = {
   schemaVersion: 1,
+  rootName: "project",
   files: [
     {
       path: "src/index.ts",
