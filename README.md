@@ -18,6 +18,33 @@ npm run test:e2e
 The Playwright suite uses Chromium. Install its browser once with
 `npx playwright install chromium` if it is not already available.
 
+## Upload and investigation
+
+Run `npm run dev`, open `http://localhost:3000`, select or drop a `.zip`
+repository archive, and choose **Start investigation**. The upload page checks
+the extension and size locally, then `POST /api/analyses` validates the
+multipart request, securely ingests the archive, and runs the deterministic
+analysis engine. A successful response is handed to the report route without
+writing report data to a database, URL, or browser storage.
+
+The compressed archive limit is 25 MiB. ZIP processing is additionally bounded
+to 10,000 entries, 20,000 directories, 100 MiB expanded content, 1 MiB per
+file, 50 MiB of text, 32 path components, and the archive/snapshot/request
+deadlines described below. The API bounds the complete multipart request to
+the archive limit plus a fixed 128 KiB overhead before parsing form data.
+
+Uploaded archives are never extracted to a public directory or executed.
+Archive contents are processed in a private temporary directory and removed
+after ingestion on success, failure, or cancellation. Analysis is local and
+does not send source code to external services. The endpoint is synchronous:
+there are no live backend progress events, jobs, or retries. Hosting platforms
+may impose request-duration or body limits below the application limits.
+
+The report is kept in client memory by the shared application layout so client
+navigation from upload to report works without persistence. Refreshing the
+report URL, opening it in a new tab, or navigating in a new session loses that
+in-memory result; return to the upload page and run the archive again.
+
 ## Analysis and ingestion contracts
 
 `src/lib/analysis/schema.ts` owns the Zod schemas and inferred TypeScript types.
