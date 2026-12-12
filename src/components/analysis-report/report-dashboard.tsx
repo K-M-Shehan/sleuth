@@ -30,13 +30,14 @@ const navigation = [
   { href: "#archaeological-report", label: "Report" },
 ];
 
-function findingCount(result: AnalysisResult): number {
-  return getAllFindings(result).length;
-}
-
 function evidenceLocation(evidence: Evidence): string {
   if (evidence.source === "file") {
-    return `${evidence.path}${evidence.lineStart === undefined ? "" : `:${evidence.lineStart}`}`;
+    if (evidence.lineStart === undefined) return evidence.path;
+    const lineRange =
+      evidence.lineEnd === undefined || evidence.lineEnd === evidence.lineStart
+        ? `${evidence.lineStart}`
+        : `${evidence.lineStart}-${evidence.lineEnd}`;
+    return `${evidence.path}:${lineRange}`;
   }
   if (evidence.source === "archive-metadata") {
     return evidence.path ?? "Archive metadata";
@@ -59,6 +60,27 @@ export function ReportDashboard({ result }: { result: AnalysisResult }) {
   const [severityFilter, setSeverityFilter] = useState("all");
   const [fileFilter, setFileFilter] = useState("");
   const [visibleFindingCount, setVisibleFindingCount] = useState(100);
+  const allFindings = useMemo(() => getAllFindings(result), [result]);
+  const findingById = useMemo(
+    () => new Map(allFindings.map((finding) => [finding.id, finding])),
+    [allFindings],
+  );
+  const facts = useMemo(
+    () => allFindings.filter((finding) => finding.kind === "fact"),
+    [allFindings],
+  );
+  const hypotheses = useMemo(
+    () => allFindings.filter((finding) => finding.kind === "hypothesis"),
+    [allFindings],
+  );
+  const keyFindings = useMemo(
+    () =>
+      result.report.importantFindingIds.flatMap((id) => {
+        const finding = findingById.get(id);
+        return finding === undefined ? [] : [finding];
+      }),
+    [findingById, result.report.importantFindingIds],
+  );
   const evidenceById = useMemo(() => getEvidenceMap(result), [result]);
   const unfinishedWork = useMemo(() => getUnfinishedWork(result), [result]);
   const filteredFindings = useMemo(
@@ -82,15 +104,7 @@ export function ReportDashboard({ result }: { result: AnalysisResult }) {
     [evidenceById, fileFilter, markerFilter, severityFilter, unfinishedWork],
   );
   const shownFindings = filteredFindings.slice(0, visibleFindingCount);
-  const allFindings = useMemo(() => getAllFindings(result), [result]);
-  const facts = allFindings.filter((finding) => finding.kind === "fact");
-  const hypotheses = allFindings.filter(
-    (finding) => finding.kind === "hypothesis",
-  );
-  const keyFindings = result.report.importantFindingIds.flatMap((id) => {
-    const finding = allFindings.find((item) => item.id === id);
-    return finding === undefined ? [] : [finding];
-  });
+  const findingTotal = allFindings.length;
   const supportedLanguageFileCount = result.report.fingerprint.languages.reduce(
     (total, language) => total + language.fileCount,
     0,
@@ -189,7 +203,7 @@ export function ReportDashboard({ result }: { result: AnalysisResult }) {
               id="metric-findings"
               icon={<CircleAlert aria-hidden="true" size={17} />}
               label="Findings"
-              value={findingCount(result)}
+              value={findingTotal}
             />
             <OverviewMetric
               id="metric-resolved-imports"
@@ -435,10 +449,7 @@ export function ReportDashboard({ result }: { result: AnalysisResult }) {
             <ol className="mt-3 divide-y divide-[#dedacf]">
               {shownFindings.map((finding) => (
                 <li key={finding.id} className="py-5">
-                  <FindingCard
-                    finding={finding}
-                    evidence={evidenceForFinding(finding, evidenceById)}
-                  />
+                  <FindingCard finding={finding} evidenceById={evidenceById} />
                 </li>
               ))}
             </ol>
@@ -774,10 +785,10 @@ function DiagnosticList({ result }: { result: AnalysisResult }) {
 
 function FindingCard({
   finding,
-  evidence,
+  evidenceById,
 }: {
   finding: Finding;
-  evidence: Evidence[];
+  evidenceById: Map<string, Evidence>;
 }) {
   return (
     <article
@@ -807,7 +818,7 @@ function FindingCard({
       </p>
       <EvidenceLinks
         evidenceIds={finding.evidenceIds}
-        evidenceById={new Map(evidence.map((item) => [item.id, item]))}
+        evidenceById={evidenceById}
         anchorPrefix={`todo-${finding.id}`}
       />
     </article>
@@ -823,6 +834,7 @@ function EvidenceLinks({
   evidenceById: Map<string, Evidence>;
   anchorPrefix: string;
 }) {
+  const [openEvidenceId, setOpenEvidenceId] = useState<string | null>(null);
   const links = evidenceIds.flatMap((id) => {
     const evidence = evidenceById.get(id);
     return evidence === undefined ? [] : [{ id, evidence }];
@@ -834,12 +846,21 @@ function EvidenceLinks({
         <li key={id} className="max-w-full">
           <a
             href={`#evidence-${anchorPrefix}-${id}`}
+            onClick={() => setOpenEvidenceId(id)}
             className="text-[0.65rem] break-all text-[#39513f] underline underline-offset-4"
           >
             Evidence · {evidenceLocation(evidence)}
           </a>
           <details
             id={`evidence-${anchorPrefix}-${id}`}
+            open={openEvidenceId === id}
+            onToggle={(event) => {
+              if (!event.currentTarget.open && openEvidenceId === id) {
+                setOpenEvidenceId(null);
+              } else if (event.currentTarget.open) {
+                setOpenEvidenceId(id);
+              }
+            }}
             className="mt-1 scroll-mt-24 rounded-md border-l-2 border-[#b08961] bg-[#f7f5ef] px-3 py-2"
           >
             <summary className="cursor-pointer font-mono text-[0.62rem] break-all text-[#8a6c4a]">
