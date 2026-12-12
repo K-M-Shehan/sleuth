@@ -2,8 +2,7 @@
 
 A web-based repository investigation tool. The current foundation includes
 secure ZIP ingestion, normalized repository snapshots, and a deterministic,
-evidence-backed analysis engine. The interactive dashboard is not implemented
-yet.
+evidence-backed analysis engine, and an interactive report dashboard.
 
 ## Development
 
@@ -49,6 +48,41 @@ same server process and has not expired; another process or instance cannot
 serve the report. Report IDs are not evidence of authentication and do not
 authorize access to filesystem paths. Restarting the server or deploying to
 multiple instances clears or partitions the store.
+
+## Investigation dashboard
+
+The report route presents an excavation overview, dependency archaeology,
+forgotten-work explorer, project anatomy, and a deterministic archaeological
+narrative. Section navigation links to report areas; findings and framework
+signals include direct links to their recorded evidence. Facts and hypotheses
+remain separate, and the report displays analysis diagnostics and limitations.
+
+The dependency canvas uses React Flow. Resolved edges connect only analyzed
+JavaScript and TypeScript files. External packages and unresolved relative
+imports appear as dashed opaque-reference nodes; they are not treated as
+repository files. Canvas rendering is capped at 200 file nodes, 50 opaque
+references, and 500 edges, while graph metrics continue to describe the full
+validated report. The graph layout is a deterministic grid rather than a
+semantic or force-directed layout. Selected files expose their recorded
+in-degree and out-degree. Cycles and hotspots are shown only when
+present in the analysis output, and a static cycle is not proof of a runtime
+cycle or an architectural defect.
+
+The unfinished-work explorer filters by marker, severity, and file path, and
+renders findings in batches to avoid mounting thousands of result cards at
+once. TODO markers are evidence of comment text only; their presence does not
+establish that work is still needed or indicate its priority. Language counts
+are extension-based, framework detections are signals rather than proof of
+runtime use, and dependency details may be incomplete when analysis limits are
+reached.
+
+The archaeological narrative is assembled deterministically from the
+validated `AnalysisResult`; it does not use generative AI or claim intent,
+activity, or history that the analysis did not observe. The report route parses
+retrieved data with the central Zod schema before rendering it. The report
+handoff remains process-local and ephemeral: after refresh, a report is
+available only while the same server process still holds it and its TTL has
+not expired.
 
 ## Analysis and ingestion contracts
 
