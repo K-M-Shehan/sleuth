@@ -96,7 +96,7 @@ function countFindings(result: AnalysisResult): number {
 
 export default function Home() {
   const router = useRouter();
-  const { setResult } = useAnalysisResult();
+  const { setResult, handoffId } = useAnalysisResult();
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   const submittingRef = useRef(false);
@@ -178,7 +178,16 @@ export default function Home() {
         return;
       }
       const analysis = payload as AnalysisResult;
-      setResult(analysis);
+      const reportId = response.headers.get("X-Analysis-Report-ID");
+      if (reportId === null) {
+        setError({
+          code: "INVALID_RESPONSE",
+          message:
+            "The server returned an invalid report handoff. Please retry.",
+        });
+        return;
+      }
+      setResult(analysis, reportId);
       setLocalResult(analysis);
     } catch (caught) {
       if (caught instanceof DOMException && caught.name === "AbortError") {
@@ -208,8 +217,8 @@ export default function Home() {
   }
 
   function openReport() {
-    if (result !== null) {
-      router.push(`/analyses/${encodeURIComponent(result.analysisId)}`);
+    if (result !== null && handoffId !== null) {
+      router.push(`/analyses/${encodeURIComponent(handoffId)}`);
     }
   }
 

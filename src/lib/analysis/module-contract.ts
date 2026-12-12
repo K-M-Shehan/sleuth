@@ -42,6 +42,7 @@ export interface AnalysisContext {
   snapshot: RepositorySnapshot;
   manifestIndex: ManifestIndex;
   deadlineAt: number;
+  signal?: AbortSignal;
   assertWithinDeadline: () => void;
 }
 

@@ -12,7 +12,8 @@ import type { AnalysisResult } from "@/lib/analysis/types";
 
 interface AnalysisResultContextValue {
   result: AnalysisResult | null;
-  setResult: (result: AnalysisResult) => void;
+  handoffId: string | null;
+  setResult: (result: AnalysisResult, handoffId: string) => void;
 }
 
 const AnalysisResultContext = createContext<AnalysisResultContextValue | null>(
@@ -21,7 +22,15 @@ const AnalysisResultContext = createContext<AnalysisResultContextValue | null>(
 
 export function AnalysisResultProvider({ children }: { children: ReactNode }) {
   const [result, setResult] = useState<AnalysisResult | null>(null);
-  const value = useMemo(() => ({ result, setResult }), [result]);
+  const [handoffId, setHandoffId] = useState<string | null>(null);
+  const setResultAndHandoff = (nextResult: AnalysisResult, nextId: string) => {
+    setResult(nextResult);
+    setHandoffId(nextId);
+  };
+  const value = useMemo(
+    () => ({ result, handoffId, setResult: setResultAndHandoff }),
+    [result, handoffId],
+  );
 
   return (
     <AnalysisResultContext.Provider value={value}>

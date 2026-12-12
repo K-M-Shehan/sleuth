@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { useAnalysisResult } from "@/components/analysis-result-provider";
 import type { AnalysisResult } from "@/lib/analysis/types";
@@ -24,9 +25,48 @@ function findingCount(modules: AnalysisResult["modules"]): number {
 
 export default function AnalysisReport() {
   const { analysisId } = useParams<{ analysisId: string }>();
-  const { result } = useAnalysisResult();
+  const { result: inMemoryResult, handoffId } = useAnalysisResult();
+  const [result, setResult] = useState<AnalysisResult | null>(
+    handoffId === analysisId ? inMemoryResult : null,
+  );
+  const [isLoading, setIsLoading] = useState(result === null);
 
-  if (result === null || result.analysisId !== analysisId) {
+  useEffect(() => {
+    if (handoffId === analysisId && inMemoryResult !== null) {
+      return;
+    }
+    let cancelled = false;
+    void fetch(`/api/analyses/${encodeURIComponent(analysisId)}`, {
+      headers: { Accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (!response.ok) return undefined;
+        const payload: unknown = await response.json();
+        return payload as AnalysisResult;
+      })
+      .then((payload) => {
+        if (!cancelled) {
+          setResult(payload ?? null);
+          setIsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [analysisId, handoffId, inMemoryResult]);
+
+  if (isLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f5f2eb] text-sm text-[#667066]">
+        Opening the field report…
+      </main>
+    );
+  }
+
+  if (result === null) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f5f2eb] px-5 text-[#20231f]">
         <section className="max-w-lg rounded-2xl border border-[#d8d3c8] bg-[#fbfaf6] p-8 text-center">
@@ -39,8 +79,9 @@ export default function AnalysisReport() {
             This field report is not in this session
           </h1>
           <p className="mt-3 text-sm leading-6 text-[#687068]">
-            Reports are kept in memory only. If this page was refreshed or
-            opened directly, run the investigation again to create a new report.
+            This report is unavailable or expired. Reports are kept in this
+            server process for a short time and are not available after refresh
+            in another process or instance.
           </p>
           <Link
             href="/"

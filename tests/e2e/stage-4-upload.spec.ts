@@ -42,11 +42,17 @@ test("selects an archive, analyses it, and hands the report to its route", async
   );
   await page.getByTestId("view-report").click();
 
-  await expect(page).toHaveURL(/\/analyses\/analysis-/);
+  await expect(page).toHaveURL(
+    /\/analyses\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  );
   await expect(
     page.getByRole("heading", { name: "field-project", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("TODO marker")).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "field-project", exact: true }),
+  ).toBeVisible();
 });
 
 test("supports drag and drop file selection", async ({ page }) => {
