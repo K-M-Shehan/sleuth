@@ -90,7 +90,6 @@ export default function DependencyGraphCanvas({
             minZoom={0.15}
             maxZoom={1.6}
             onlyRenderVisibleElements
-            proOptions={{ hideAttribution: true }}
           >
             <Background color="#d9d8ce" gap={24} size={1} />
             <Controls

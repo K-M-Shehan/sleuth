@@ -9,7 +9,7 @@ export default function AnalysisPage({
     <Suspense
       fallback={
         <main className="flex min-h-screen items-center justify-center bg-[#f5f2eb] text-sm text-[#667066]">
-          Opening the field report…
+          Opening the Sleuth field report…
         </main>
       }
     >

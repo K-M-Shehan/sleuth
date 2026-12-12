@@ -3,8 +3,9 @@ import { AnalysisResultProvider } from "@/components/analysis-result-provider";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Digital Archaeologist",
-  description: "Evidence-backed software repository investigations",
+  title: "Sleuth — Every codebase has a story. Uncover it.",
+  description:
+    "Sleuth is a private, evidence-backed investigation of a software project's structure, dependencies, and unfinished work.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
