@@ -41,6 +41,20 @@ const nonSourceZip = createZip([
   },
 ]);
 
+const largeGraphZip = createZip(
+  Array.from({ length: 210 }, (_, index) => {
+    const imports = [1, 2, 3].map((offset) => {
+      const target = (index + offset) % 210;
+      return `import "./module-${String(target).padStart(3, "0")}";`;
+    });
+    if (index < 60) imports.push(`import "external-${index}";`);
+    return {
+      name: `large-project/src/module-${String(index).padStart(3, "0")}.ts`,
+      content: Buffer.from(`${imports.join("\n")}\n`),
+    };
+  }),
+);
+
 async function upload(page: Page, name: string, buffer: Uint8Array) {
   await page.getByTestId("archive-input").setInputFiles({
     name,
@@ -84,12 +98,27 @@ test("renders evidence-backed report sections and supports graph selection", asy
 
   const graph = page.getByTestId("dependency-graph");
   await graph.scrollIntoViewIfNeeded();
+  await expect(graph.getByLabel("Dependency graph controls")).toBeVisible();
   await expect(
-    graph.getByTestId("dependency-graph-node").first(),
+    graph.getByTestId("dependency-graph-file-node").first(),
   ).toBeVisible();
-  await graph.getByTestId("dependency-graph-node").first().click();
+  await graph.getByTestId("dependency-graph-file-node").first().click();
   await expect(page.getByTestId("graph-selection")).toContainText("src/");
-  await expect(page.getByTestId("graph-selection")).toContainText("In-degree");
+  await expect(page.getByTestId("graph-selection")).toContainText(
+    "Full report degree",
+  );
+  await expect(page.getByText("Full report · modules")).toBeVisible();
+  await expect(page.getByTestId("graph-render-summary")).toContainText(
+    "2 of 2 file nodes",
+  );
+  await expect(page.getByTestId("graph-render-summary")).toContainText(
+    "3 of 3 edges",
+  );
+
+  await graph.getByTestId("dependency-graph-reference-node").first().click();
+  await expect(page.getByTestId("graph-selection")).toContainText(
+    "Source · src/index.ts:",
+  );
 
   const evidenceLink = page
     .getByRole("link", { name: /Evidence · src\/index\.ts:4/ })
@@ -97,6 +126,9 @@ test("renders evidence-backed report sections and supports graph selection", asy
   await expect(evidenceLink).toBeVisible();
   await evidenceLink.click();
   await expect(page).toHaveURL(/#evidence-/);
+  await expect(
+    page.locator("details[id^='evidence-todo-'][open]"),
+  ).toContainText("TODO: verify this old path");
 
   await page.getByRole("link", { name: /Forgotten work/ }).click();
   await expect(page).toHaveURL(/#forgotten-work$/);
@@ -127,14 +159,39 @@ test("handles unavailable reports and remains usable at a mobile viewport", asyn
   ).toBeVisible();
   await page.getByRole("link", { name: "Return to upload" }).click();
 
-  await page.setViewportSize({ width: 390, height: 844 });
   await upload(page, "field-project.zip", projectZip);
+  const graph = page.getByTestId("dependency-graph");
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await graph.scrollIntoViewIfNeeded();
+    await expect(graph.getByLabel("Dependency graph controls")).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "What the archive contains" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+  }
+});
+
+test("renders a capped graph subset for a large repository", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await upload(page, "large-project.zip", largeGraphZip);
+
+  const graphSummary = page.getByTestId("graph-render-summary");
+  await graphSummary.scrollIntoViewIfNeeded();
+  await expect(graphSummary).toContainText("200 of 210 file nodes");
+  await expect(graphSummary).toContainText("50 of 60 opaque references");
+  await expect(graphSummary).toContainText("500 of 690 edges");
+  await expect(graphSummary).toContainText("10 files omitted");
+  await expect(graphSummary).toContainText("190 edges omitted");
   await expect(
-    page.getByRole("heading", { name: "What the archive contains" }),
-  ).toBeVisible();
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
+    page.getByText(
+      /omitted items are not evidence that the corresponding relationships are absent/,
     ),
-  ).toBe(true);
+  ).toBeVisible();
 });

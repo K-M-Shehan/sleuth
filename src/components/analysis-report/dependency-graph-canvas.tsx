@@ -21,7 +21,7 @@ import {
 function ReportNodeView({ data, selected }: NodeProps<ReportGraphNode>) {
   return (
     <div
-      data-testid="dependency-graph-node"
+      data-testid={`dependency-graph-${data.kind}-node`}
       className={`max-w-52 rounded-lg border px-3 py-2 shadow-sm ${
         data.kind === "reference"
           ? "border-dashed border-[#c69a6d] bg-[#fbf2e7] text-[#704b2c]"
@@ -123,7 +123,7 @@ export default function DependencyGraphCanvas({
               </p>
               {selectedDegree !== undefined && (
                 <p className="mt-2 font-mono text-[0.65rem] text-[#596158]">
-                  In-degree {selectedDegree.inDegree} · Out-degree{" "}
+                  Full report degree · In {selectedDegree.inDegree} · Out{" "}
                   {selectedDegree.outDegree}
                 </p>
               )}
@@ -143,6 +143,11 @@ export default function DependencyGraphCanvas({
                 {selectedData.resolution} {selectedData.relationship} at line{" "}
                 {selectedData.line}
               </p>
+              {selectedData.fromPath !== undefined && (
+                <p className="mt-2 font-mono text-[0.65rem] break-all text-[#596158]">
+                  Source · {selectedData.fromPath}:{selectedData.line}
+                </p>
+              )}
               {selectedData.reason !== undefined && (
                 <p className="mt-2 text-xs leading-5 text-[#687068]">
                   {selectedData.reason}
@@ -153,28 +158,38 @@ export default function DependencyGraphCanvas({
         </aside>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.68rem] text-[#687068]">
+      <div
+        className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg border border-[#d8d3c8] bg-[#fbfaf6] p-3 text-[0.68rem] text-[#687068]"
+        data-testid="graph-render-summary"
+      >
+        <strong className="text-[#30372f]">Rendered subset</strong>
         <span>
-          {mapped.nodes.filter((node) => node.data.kind === "file").length} file
-          nodes shown
+          {mapped.nodes.filter((node) => node.data.kind === "file").length} of{" "}
+          {graph.nodes.length} file nodes
         </span>
-        <span>{mapped.edges.length} import references shown</span>
+        <span>
+          {mapped.nodes.filter((node) => node.data.kind === "reference").length}{" "}
+          of{" "}
+          {graph.edges.filter((edge) => edge.resolution !== "resolved").length}{" "}
+          opaque references
+        </span>
+        <span>
+          {mapped.edges.length} of {graph.edges.length} edges
+        </span>
         {mapped.hiddenFileNodeCount > 0 && (
-          <span>
-            {mapped.hiddenFileNodeCount} additional files omitted from the
-            canvas
-          </span>
+          <span>{mapped.hiddenFileNodeCount} files omitted</span>
         )}
         {mapped.hiddenEdgeCount > 0 && (
-          <span>{mapped.hiddenEdgeCount} additional references omitted</span>
+          <span>{mapped.hiddenEdgeCount} edges omitted</span>
         )}
       </div>
       <p className="mt-2 text-[0.68rem] leading-5 text-[#777a71]">
-        The canvas is capped at {GRAPH_RENDER_LIMITS.fileNodes} files,{" "}
+        Counts above the graph describe the full analysis report. This canvas is
+        capped at {GRAPH_RENDER_LIMITS.fileNodes} files,{" "}
         {GRAPH_RENDER_LIMITS.referenceNodes} opaque references, and{" "}
-        {GRAPH_RENDER_LIMITS.edges} edges to keep larger reports responsive.
-        External and unresolved references are separate, dashed nodes—not
-        analyzed repository files.
+        {GRAPH_RENDER_LIMITS.edges} edges; omitted items are not evidence that
+        the corresponding relationships are absent. External and unresolved
+        references are separate, dashed nodes—not analyzed repository files.
       </p>
     </div>
   );

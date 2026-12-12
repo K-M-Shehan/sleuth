@@ -10,6 +10,7 @@ export interface ReportGraphNodeData extends Record<string, unknown> {
   label: string;
   kind: "file" | "reference";
   path?: string;
+  fromPath?: string;
   language?: DependencyFileNode["language"];
   moduleSpecifier?: string;
   resolution?: DependencyEdge["resolution"];
@@ -120,6 +121,7 @@ export function mapDependencyGraph(
       data: {
         label: edge.moduleSpecifier,
         kind: "reference",
+        fromPath: edge.fromPath,
         moduleSpecifier: edge.moduleSpecifier,
         resolution: edge.resolution,
         relationship: edge.relationship,

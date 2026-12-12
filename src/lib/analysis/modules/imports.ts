@@ -566,7 +566,7 @@ export const importsModule: AnalysisModule<ImportsData> = {
           kind: "hypothesis",
           category: "circular-dependency",
           title: "Circular dependency candidate",
-          summary: `The static import graph contains a cycle across ${cycle.join(", ")}. This is a graph observation and may not be problematic by itself.`,
+          summary: `The static import graph contains a cycle spanning ${cycle.length} files. This is a graph observation and may not be problematic by itself.`,
           severity: "low",
           confidence: 0.8,
           evidenceIds: ids,

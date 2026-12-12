@@ -24,15 +24,15 @@ export function DependencyGraph({ result }: { result: AnalysisResult }) {
     <div>
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
         <GraphMetric
-          label="Analysed modules"
+          label="Full report · modules"
           value={architecture.moduleCount}
         />
         <GraphMetric
-          label="Resolved internal edges"
+          label="Full report · resolved internal edges"
           value={architecture.resolvedInternalEdgeCount}
         />
         <GraphMetric
-          label="Unresolved relative imports"
+          label="Full report · unresolved relative imports"
           value={architecture.unresolvedEdgeCount}
         />
       </div>
@@ -72,8 +72,16 @@ export function DependencyGraph({ result }: { result: AnalysisResult }) {
               </ul>
               <p className="mt-3 text-[0.7rem] leading-5 text-[#777a71]">
                 These are cycles in the statically resolved graph, not proof of
-                a runtime cycle or an architectural defect.
+                a runtime cycle or an architectural defect. Cycle metrics
+                describe the full report graph, including files omitted from the
+                canvas.
               </p>
+              {architecture.circularDependencies.length > 5 && (
+                <p className="mt-2 text-[0.65rem] text-[#777a71]">
+                  {architecture.circularDependencies.length - 5} additional
+                  cycles are present in the report.
+                </p>
+              )}
             </div>
           )}
           {architecture.potentialHotspots.length > 0 && (
@@ -93,8 +101,14 @@ export function DependencyGraph({ result }: { result: AnalysisResult }) {
               </ul>
               <p className="mt-3 text-[0.7rem] leading-5 text-[#777a71]">
                 High in-degree is an observation worth reviewing, not a quality
-                score.
+                score. Hotspot metrics describe the full report graph.
               </p>
+              {architecture.potentialHotspots.length > 5 && (
+                <p className="mt-2 text-[0.65rem] text-[#777a71]">
+                  {architecture.potentialHotspots.length - 5} additional
+                  hotspots are present in the report.
+                </p>
+              )}
             </div>
           )}
         </div>

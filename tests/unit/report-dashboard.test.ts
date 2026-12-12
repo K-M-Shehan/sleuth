@@ -134,6 +134,9 @@ describe("report dashboard data mapping", () => {
       expect.arrayContaining(["src/index.ts", "src/feature.ts"]),
     );
     expect(referenceNodes).toHaveLength(2);
+    expect(new Set(referenceNodes.map((node) => node.data.resolution))).toEqual(
+      new Set(["external", "unresolved"]),
+    );
     expect(mapped.edges).toHaveLength(3);
     expect(
       mapped.edges.find((edge) => edge.data?.resolution === "resolved"),
@@ -180,5 +183,73 @@ describe("report dashboard data mapping", () => {
     expect(mapped.nodes.length).toBeLessThanOrEqual(250);
     expect(mapped.edges.length).toBeLessThanOrEqual(500);
     expect(mapped.hiddenEdgeCount).toBeGreaterThan(0);
+  });
+
+  it("preserves self-import cycles and enforces all three graph rendering caps", async () => {
+    const selfImport = await analyzeFiles({
+      "src/self.ts": 'import "./self";\n',
+    });
+    const selfGraph = mapDependencyGraph(selfImport.report.dependencyGraph);
+    expect(selfGraph.edges).toEqual([
+      expect.objectContaining({
+        source: "src/self.ts",
+        target: "src/self.ts",
+        data: expect.objectContaining({ resolution: "resolved" }),
+      }),
+    ]);
+    expect(selfImport.report.architecture.circularDependencies).toEqual([
+      ["src/self.ts"],
+    ]);
+
+    const cycleFiles: Record<string, string> = {};
+    for (let index = 0; index < 210; index += 1) {
+      const current = `src/module-${String(index).padStart(3, "0")}.ts`;
+      const next = `./module-${String((index + 1) % 210).padStart(3, "0")}`;
+      cycleFiles[current] = `import "${next}";\n`;
+    }
+    const largeCycle = await analyzeFiles(cycleFiles);
+    expect(largeCycle.modules.imports.status).toBe("complete");
+    expect(largeCycle.report.dependencyGraph.nodes).toHaveLength(210);
+    expect(largeCycle.report.architecture.circularDependencies).toHaveLength(1);
+    expect(largeCycle.modules.imports.findings[0]?.summary).toContain(
+      "cycle spanning 210 files",
+    );
+
+    const files: Record<string, string> = {};
+    for (let index = 0; index < 210; index += 1) {
+      const current = `src/module-${String(index).padStart(3, "0")}.ts`;
+      const imports = [1, 2, 3]
+        .map((offset) => index + offset)
+        .filter((target) => target < 210)
+        .map((target) => {
+          return `import "./module-${String(target).padStart(3, "0")}";`;
+        });
+      if (index === 0) {
+        imports.push(
+          'import "./module-004";',
+          'import "./module-005";',
+          'import "./module-006";',
+          'import "./module-007";',
+          'import "./module-008";',
+          'import "./module-009";',
+        );
+      }
+      if (index < 60) imports.push(`import "external-${index}";`);
+      files[current] = `${imports.join("\n")}\n`;
+    }
+    const largeResult = await analyzeFiles(files);
+    const mapped = mapDependencyGraph(largeResult.report.dependencyGraph);
+    expect(largeResult.modules.imports.status).toBe("complete");
+    expect(largeResult.report.dependencyGraph.nodes).toHaveLength(210);
+    expect(largeResult.report.dependencyGraph.edges).toHaveLength(690);
+    expect(
+      mapped.nodes.filter((node) => node.data.kind === "file"),
+    ).toHaveLength(200);
+    expect(
+      mapped.nodes.filter((node) => node.data.kind === "reference"),
+    ).toHaveLength(50);
+    expect(mapped.edges).toHaveLength(500);
+    expect(mapped.hiddenFileNodeCount).toBe(10);
+    expect(mapped.hiddenEdgeCount).toBe(190);
   });
 });
