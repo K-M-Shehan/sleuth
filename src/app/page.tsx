@@ -228,13 +228,13 @@ export default function Home() {
         <Link
           href="/"
           className="flex items-center gap-3"
-          aria-label="Digital Archaeologist home"
+          aria-label="Sleuth home"
         >
           <span className="flex size-10 items-center justify-center rounded-full bg-[#26392f] text-[#f4f0e7]">
             <Archive aria-hidden="true" size={19} strokeWidth={1.7} />
           </span>
           <h1 className="font-serif text-lg font-semibold tracking-tight">
-            Digital Archaeologist
+            Sleuth
           </h1>
         </Link>
         <span className="hidden items-center gap-2 text-xs font-medium tracking-[0.16em] text-[#697168] uppercase sm:flex">
@@ -299,6 +299,14 @@ export default function Home() {
                 <h2 className="mt-2 font-serif text-2xl font-medium tracking-tight">
                   Bring a project archive
                 </h2>
+                <a
+                  href="/lantern-ledger-demo.zip"
+                  download
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#39513f] underline underline-offset-4"
+                >
+                  Try the synthetic sample archive
+                  <ArrowRight aria-hidden="true" size={13} />
+                </a>
               </div>
               <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-[#ded9cf] text-[#697166]">
                 <FileArchive aria-hidden="true" size={19} />
@@ -551,7 +559,7 @@ export default function Home() {
       </div>
 
       <footer className="mx-auto flex w-full max-w-7xl flex-col gap-2 border-t border-[#d6d2c8] px-5 py-5 text-[0.68rem] text-[#777a71] sm:flex-row sm:items-center sm:justify-between sm:px-8 lg:px-12">
-        <span>Independent, evidence-backed repository investigation.</span>
+        <span>Every codebase has a story. Uncover it.</span>
         <span className="inline-flex items-center gap-2 font-mono">
           <LockKeyhole aria-hidden="true" size={12} />
           {formatBytes(maxBytes)} maximum upload

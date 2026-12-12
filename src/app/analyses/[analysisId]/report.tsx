@@ -87,7 +87,7 @@ export default function AnalysisReport({ analysisId }: { analysisId: string }) {
   if (isLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f5f2eb] text-sm text-[#667066]">
-        Opening the field report…
+        Opening the Sleuth field report…
       </main>
     );
   }
@@ -96,6 +96,9 @@ export default function AnalysisReport({ analysisId }: { analysisId: string }) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f5f2eb] px-5 text-[#20231f]">
         <section className="max-w-lg rounded-2xl border border-[#d8d3c8] bg-[#fbfaf6] p-8 text-center">
+          <p className="font-mono text-[0.62rem] tracking-[0.16em] text-[#8e633f] uppercase">
+            Sleuth · field report
+          </p>
           <Archive
             aria-hidden="true"
             className="mx-auto text-[#687966]"

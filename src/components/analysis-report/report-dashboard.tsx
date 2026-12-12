@@ -117,13 +117,15 @@ export function ReportDashboard({ result }: { result: AnalysisResult }) {
   return (
     <main className="min-h-screen bg-[#f5f2eb] text-[#20231f]">
       <header className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-5 sm:px-8 lg:px-12">
-        <Link href="/" className="flex items-center gap-3">
+        <Link
+          href="/"
+          className="flex items-center gap-3"
+          aria-label="Sleuth home"
+        >
           <span className="flex size-10 items-center justify-center rounded-full bg-[#26392f] text-[#f4f0e7]">
             <Archive aria-hidden="true" size={18} />
           </span>
-          <span className="font-serif text-lg font-semibold">
-            Digital Archaeologist
-          </span>
+          <span className="font-serif text-lg font-semibold">Sleuth</span>
         </Link>
         <Link
           href="/"
