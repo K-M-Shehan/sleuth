@@ -25,6 +25,10 @@ async function selectProject(page: Page) {
 test("selects an archive, analyses it, and hands the report to its route", async ({
   page,
 }) => {
+  await page.route("**/api/analyses", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await route.continue();
+  });
   await page.goto("/");
 
   await expect(
@@ -48,7 +52,9 @@ test("selects an archive, analyses it, and hands the report to its route", async
   await expect(
     page.getByRole("heading", { name: "field-project", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("TODO marker")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "TODO marker", exact: true }),
+  ).toBeVisible();
   await page.reload();
   await expect(
     page.getByRole("heading", { name: "field-project", exact: true }),

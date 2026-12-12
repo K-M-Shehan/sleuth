@@ -2,7 +2,9 @@ import { Suspense } from "react";
 
 import AnalysisReport from "./report";
 
-export default function AnalysisPage() {
+export default function AnalysisPage({
+  params,
+}: PageProps<"/analyses/[analysisId]">) {
   return (
     <Suspense
       fallback={
@@ -11,7 +13,16 @@ export default function AnalysisPage() {
         </main>
       }
     >
-      <AnalysisReport />
+      <ResolvedAnalysis params={params} />
     </Suspense>
   );
+}
+
+async function ResolvedAnalysis({
+  params,
+}: {
+  params: PageProps<"/analyses/[analysisId]">["params"];
+}) {
+  const { analysisId } = await params;
+  return <AnalysisReport analysisId={analysisId} />;
 }
