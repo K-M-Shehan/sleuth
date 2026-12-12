@@ -41,9 +41,14 @@ there are no live backend progress events, jobs, or retries. Hosting platforms
 may impose request-duration or body limits below the application limits.
 
 The report is kept in client memory by the shared application layout so client
-navigation from upload to report works without persistence. Refreshing the
-report URL, opening it in a new tab, or navigating in a new session loses that
-in-memory result; return to the upload page and run the archive again.
+navigation from upload to report works without persistence. Successful reports
+are additionally copied to a bounded process-local report store under an opaque
+UUID. The store holds at most 20 reports for 30 minutes and is cleaned lazily.
+Refreshing or opening the URL remains possible while the report is in the
+same server process and has not expired; another process or instance cannot
+serve the report. Report IDs are not evidence of authentication and do not
+authorize access to filesystem paths. Restarting the server or deploying to
+multiple instances clears or partitions the store.
 
 ## Analysis and ingestion contracts
 

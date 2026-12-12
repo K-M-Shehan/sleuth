@@ -820,6 +820,17 @@ describe("deterministic archaeological analysis", () => {
     expect(succeeded.contribution.status).toBe("complete");
   });
 
+  it("rejects analysis promptly when the caller abort signal is already cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      analyzeRepository(makeSnapshot({ "src/index.ts": "export {};\n" }), {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("Analysis was cancelled");
+  });
+
   it("continues full orchestration and validates the report after one module fails", async () => {
     const spy = vi.spyOn(inventoryModule, "run").mockImplementation(() => {
       throw new Error("synthetic inventory failure");

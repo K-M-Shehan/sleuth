@@ -2,6 +2,11 @@ import { ArchiveIngestionError } from "../../../lib/archive/errors";
 import { ingestZip } from "../../../lib/archive/inspect-zip";
 import { PROCESSING_LIMITS } from "../../../lib/analysis/limits";
 import { analyzeRepository } from "../../../lib/analysis/orchestrator";
+import { createStoredReport } from "../../../lib/analysis/report-store";
+import {
+  releaseAnalysisSlot,
+  tryAcquireAnalysisSlot,
+} from "../../../lib/analysis/request-limits";
 
 export const maxDuration = 45;
 
@@ -263,6 +268,13 @@ function mapIngestionError(error: ArchiveIngestionError): RequestError {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (!tryAcquireAnalysisSlot()) {
+    return errorResponse(
+      "INTERNAL_ERROR",
+      "Too many analyses are running. Please retry shortly.",
+      503,
+    );
+  }
   const controller = new AbortController();
   const deadlineTimer = setTimeout(
     () =>
@@ -294,10 +306,15 @@ export async function POST(request: Request): Promise<Response> {
     if (controller.signal.aborted) throw controller.signal.reason;
     const result = await analyzeRepository(snapshot, {
       archiveName: file.name,
+      signal: controller.signal,
     });
     if (controller.signal.aborted) throw controller.signal.reason;
+    const reportId = createStoredReport(result);
     return Response.json(result, {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Analysis-Report-ID": reportId,
+      },
     });
   } catch (error) {
     if (error instanceof RequestError) {
@@ -326,5 +343,6 @@ export async function POST(request: Request): Promise<Response> {
   } finally {
     clearTimeout(deadlineTimer);
     request.signal.removeEventListener("abort", cancel);
+    releaseAnalysisSlot();
   }
 }

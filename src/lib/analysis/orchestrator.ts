@@ -43,6 +43,13 @@ class AnalysisDeadlineError extends Error {
   }
 }
 
+class AnalysisCancelledError extends Error {
+  constructor() {
+    super("Analysis was cancelled");
+    this.name = "AnalysisCancelledError";
+  }
+}
+
 function failureExecution<Data>(
   module: AnalysisModule<Data>,
   code: string,
@@ -62,6 +69,7 @@ export async function executeModuleSafely<Data>(
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     context.assertWithinDeadline();
+    if (context.signal?.aborted) throw new AnalysisCancelledError();
     const remaining = context.deadlineAt - performance.now();
     if (remaining <= 0) {
       throw new AnalysisDeadlineError();
@@ -74,8 +82,26 @@ export async function executeModuleSafely<Data>(
         remaining,
       );
     });
-    const execution = await Promise.race([executionPromise, deadlinePromise]);
+    const signal = context.signal;
+    const cancellationPromise =
+      signal === undefined
+        ? undefined
+        : new Promise<never>((_resolve, reject) => {
+            const onAbort = () =>
+              reject(signal.reason ?? new AnalysisCancelledError());
+            if (signal.aborted) {
+              onAbort();
+            } else {
+              signal.addEventListener("abort", onAbort, { once: true });
+            }
+          });
+    const execution = await Promise.race(
+      cancellationPromise === undefined
+        ? [executionPromise, deadlinePromise]
+        : [executionPromise, deadlinePromise, cancellationPromise],
+    );
     context.assertWithinDeadline();
+    if (context.signal?.aborted) throw new AnalysisCancelledError();
     const parsedContribution = moduleContributionSchema.safeParse(
       execution.contribution,
     );
@@ -91,6 +117,17 @@ export async function executeModuleSafely<Data>(
     }
     return { ...execution, contribution: parsedContribution.data };
   } catch (error) {
+    if (
+      error instanceof AnalysisCancelledError ||
+      context.signal?.aborted ||
+      (error instanceof Error && error.message === "Analysis was cancelled")
+    ) {
+      return failureExecution(
+        module,
+        "analysis-cancelled",
+        "The analysis was cancelled.",
+      );
+    }
     const deadlineExceeded =
       error instanceof AnalysisDeadlineError ||
       (error instanceof Error &&
@@ -287,6 +324,7 @@ function importantFindingIds(
 export interface AnalyzeRepositoryOptions {
   archiveName?: string;
   analyzedAt?: Date;
+  signal?: AbortSignal;
 }
 
 export async function analyzeRepository(
@@ -298,6 +336,7 @@ export async function analyzeRepository(
   const validatedSnapshot = repositorySnapshotSchema.parse(input);
   const assertWithinDeadline = createDeadlineAssertion(deadlineAt);
   assertWithinDeadline();
+  if (options.signal?.aborted) throw new AnalysisCancelledError();
 
   let manifestIndex: ManifestIndex;
   try {
@@ -310,6 +349,7 @@ export async function analyzeRepository(
     snapshot: validatedSnapshot,
     manifestIndex,
     deadlineAt,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
     assertWithinDeadline,
   };
   const inventory = await executeModuleSafely(inventoryModule, context);
