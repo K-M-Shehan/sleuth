@@ -1,9 +1,9 @@
 # Digital Archaeologist
 
 A web-based repository investigation tool. The current foundation includes
-validated, UI-independent analysis contracts and secure ZIP ingestion that
-builds normalized repository snapshots. Analysis modules and the dashboard are
-not implemented yet.
+secure ZIP ingestion, normalized repository snapshots, and a deterministic,
+evidence-backed analysis engine. The interactive dashboard is not implemented
+yet.
 
 ## Development
 
@@ -21,17 +21,26 @@ The Playwright suite uses Chromium. Install its browser once with
 ## Analysis and ingestion contracts
 
 `src/lib/analysis/schema.ts` owns the Zod schemas and inferred TypeScript types.
-`RepositorySnapshot` is the bounded, normalized input expected by future
-analysis modules. Each module returns one `ModuleContribution` containing only
-its own findings, evidence, and diagnostics. `AnalysisResult` stores those
-contributions under `modules`; it does not duplicate them in aggregate arrays.
-The first dependency graph is scoped to accurate JavaScript/TypeScript import
-analysis; Git history is optional and may be reported as skipped when absent.
+`RepositorySnapshot` is the bounded, normalized input to `analyzeRepository` in
+`src/lib/analysis/orchestrator.ts`. The deterministic engine fingerprints
+languages, manifests, package managers, frameworks, and configuration files;
+detects unfinished-work markers in comments; and builds a JavaScript/TypeScript
+import graph with resolution and architectural metrics. Each module returns one
+`ModuleContribution` containing only its own findings, evidence, and
+diagnostics. `AnalysisResult` stores those contributions under `modules`;
+report aggregates are derived during assembly rather than copied into canonical
+findings or evidence collections.
 
 Finding IDs use `finding:<module>:<stable-token>` and evidence IDs use
 `evidence:<module>:<stable-token>`. The schemas validate ownership and require
 every finding to reference evidence from the same module. Facts and hypotheses
-are separate variants; hypotheses require a confidence value.
+are separate variants; hypotheses require a confidence value. Framework
+indicators are hypotheses based on declared dependencies or configuration
+signals, not proof of runtime usage. Python, Java, Rust, and C/C++ are
+identified by file extension and common manifests, but their source code is not
+semantically analyzed. Git history is always skipped: `.git` contents are not
+retained in `RepositorySnapshot`, and commits, contributors, or file activity
+are never inferred from timestamps.
 
 `src/lib/archive/inspect-zip.ts` exports `ingestZip`, which accepts an
 `AsyncIterable<Uint8Array>` and returns a validated `RepositorySnapshot`.
